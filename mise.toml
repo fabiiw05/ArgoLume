@@ -1,0 +1,51 @@
+#:schema https://mise.jdx.dev/schema/mise.json
+
+# Toolchain for ArgoLume. Run `mise install` once, then use `mise run <task>`.
+# Bun is the only required tool: it runs the app, the tests, tsc and biome.
+[tools]
+bun = "1.4.5"
+
+# Tasks delegate to package.json scripts so there is a single source of truth.
+[tasks.setup]
+description = "Install JS dependencies (frozen lockfile)"
+run = "bun install --frozen-lockfile"
+
+[tasks.dev]
+description = "Run the TUI from source (pass args after --)"
+run = "bun run dev"
+
+[tasks.demo]
+description = "Run the TUI against mock data (no network)"
+run = "bun run demo"
+
+[tasks.test]
+description = "Run all tests (unit, integration, ui)"
+run = "bun test"
+
+[tasks."test:unit"]
+description = "Run unit tests"
+run = "bun run test:unit"
+
+[tasks."test:integration"]
+description = "Run integration tests"
+run = "bun run test:integration"
+
+[tasks.typecheck]
+description = "Type-check with tsc --noEmit"
+run = "bun run typecheck"
+
+[tasks.lint]
+description = "Lint and format check with biome"
+run = "bun run lint"
+
+[tasks.format]
+description = "Format with biome"
+run = "bun run format"
+
+[tasks.check]
+description = "typecheck + lint + test (run before finishing a change)"
+run = "bun run check"
+
+[tasks.build]
+description = "Build the standalone binary into dist/argolume"
+run = "bun run build"

@@ -5,6 +5,7 @@ Guidance for humans and AI agents working on ArgoLume.
 ## Commands
 
 ```bash
+mise install           # install the pinned toolchain (Bun) from mise.toml
 bun install            # install (bun.lock is committed)
 bun run demo           # run the TUI against mock data (no network)
 bun run dev -- --help  # run from source with arguments
@@ -15,7 +16,8 @@ bun run format         # biome format --write .
 bun run build          # standalone binary → dist/argolume
 ```
 
-Run `bun run typecheck && bun run lint && bun test` before finishing any change.
+Run `bun run typecheck && bun run lint && bun test` before finishing any change
+(or `mise run check`, which is the same thing through the pinned toolchain).
 
 ## Project map
 

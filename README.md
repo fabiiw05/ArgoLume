@@ -25,9 +25,14 @@ production and read-only indicators.
 
 - [Bun](https://bun.sh/) >= 1.3
 
+The pinned toolchain lives in [`mise.toml`](mise.toml), with checksums in
+`mise.lock`. With [mise](https://mise.jdx.dev/) installed, `mise install` gives
+you the exact Bun version CI uses; otherwise install Bun yourself.
+
 ## Quick start
 
 ```bash
+mise install                              # or install Bun manually
 bun install
 bun run demo                              # mock data, no Argo CD needed
 bun run dev -- --context production       # use a context from config.yaml
@@ -130,6 +135,9 @@ bun run lint
 bun run format
 bun run build        # standalone binary: dist/argolume
 ```
+
+Every script is also available as a mise task (`mise tasks` lists them), so
+`mise run check` runs typecheck, lint and tests with the pinned Bun version.
 
 - [Plan](docs/PLAN.md)
 - [Architecture](docs/ARCHITECTURE.md)
