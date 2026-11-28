@@ -1,6 +1,6 @@
 # ArgoLume Implementation Plan
 
-Status: **Phase 0 and Phase 1 implemented** (2026-11). This document records the research,
+Status: **Phases 0, 1 and 2 implemented** (2026-11). This document records the research,
 risks, decisions and task breakdown, and is the backlog for later phases.
 
 ## 1. Research summary
@@ -103,20 +103,36 @@ No alternative technology was needed. No extra dependencies beyond the recommend
 Out of scope for Phase 1 by design: any mutating operation (sync/refresh/rollback…), resource tree,
 diff, logs, events, history tab, multi-selection, command palette.
 
-## 5. Next phases (backlog)
+## 5. Phase 2 — Core operations ✅
 
-### Phase 2 — Core operations
+| Task                                                                      | Main files                                                                                           |
+| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Sync (`POST …/sync`) and refresh/hard refresh (`GET …?refresh=`)          | `src/api/operations.ts`                                                                              |
+| NDJSON streaming in the HTTP client (header-only timeout, in-band errors) | `src/api/client.ts` (`stream()`)                                                                     |
+| Confirmation dialogs (prune/force extra step, typed name in production)   | `src/screens/applications/sync-dialog.tsx`                                                           |
+| Operation tracking until `operationState.phase` settles, toast + footer   | `src/commands/sync.tsx`, `src/components/layout/footer.tsx`, `src/stores/app-store.ts`               |
+| Resource tree (`/resource-tree`) + pure builder from `parentRefs`         | `src/api/resources.ts`, `src/domain/resource-tree.ts`, `src/screens/application-detail/resources.ts` |
+| Diff and Manifest (`/managed-resources`), Secret masking on by default    | `src/domain/diff.ts`, `src/domain/secrets.ts`, `…/diff.ts`, `…/manifest.ts`                          |
+| Pod logs streaming, bounded buffer, abort on unmount                      | `src/api/logs.ts`, `src/hooks/use-log-stream.ts`, `…/logs.ts`                                        |
+| Events (`/events`) and sync history (`status.history`)                    | `src/api/events.ts`, `…/events.ts`, `…/history.ts`                                                   |
+| Seven detail tabs with lazy per-tab queries and per-tab view state        | `src/screens/application-detail/{tabs.ts,application-detail-screen.tsx}`                             |
+| Demo backend for every new endpoint (deterministic, simulated sync)       | `src/mock/{generator.ts,mock-data-source.ts}`                                                        |
 
-1. `src/api/operations.ts`: `POST /applications/{name}/sync` (body: `revision, prune, dryRun, strategy.apply.force, resources, syncOptions.items, appNamespace`),
-   refresh/hard refresh via `GET …?refresh=normal|hard` (explicit user action only). Every call through `assertWritable` + client guard.
-2. Confirmation dialog component (extra confirmation for prune/force; production context requires typing the app name).
-3. Operation status tracking (poll the single app until `operationState.phase` settles; toast + footer status).
-4. Resource tree: `GET /resource-tree`, tree builder from `parentRefs` (pure, unit-tested), lazy per app.
-5. Manifest viewer and Diff viewer from `GET /managed-resources` (`normalizedLiveState`/`predictedLiveState`, `diff`),
-   using OpenTUI `<diff>`/`<code>`; Secret data masked by default.
-6. Pod logs: `GET /applications/{name}/logs` streaming (NDJSON), bounded buffer, abort on unmount.
-7. Events (`GET /events`), Sync history tab (`status.history`).
-8. Detail tabs: add to `application-detail-screen.tsx` (tab bar already in place).
+Decisions worth remembering:
+
+- A `GET` carrying `refresh=` reconciles server-side, so the HTTP client and the demo data source treat
+  it as a write; read-only contexts block it.
+- `createQueryClient()` must call `enableLiveRefetch()`: TanStack Query reads a missing `window` as
+  "server" and then never schedules `refetchInterval`, which silently disabled all polling under Bun.
+- `useSyncCommands()` is instantiated once in `ContextView` and passed down; a hook owned by a component
+  that unmounts on confirm loses its mutation callbacks.
+- Diff/manifest rendering goes through `Line` + `Segments` (display-width aware, control chars stripped)
+  rather than OpenTUI `<diff>`/`<code>`, which take whole strings and would bypass that.
+
+Out of scope for Phase 2 by design: multi-selection and bulk operations, command palette, rollback,
+selective sync, auto-sync toggle, watch API.
+
+## 6. Next phases (backlog)
 
 ### Phase 3 — Advanced UX
 
@@ -135,7 +151,7 @@ external credential command (`credentialCommand: ["op", "read", "…"]`) via the
 Screenshots/GIF from `--demo`, GitHub Releases with standalone binaries for darwin/linux × arm64/amd64
 (`bun build --compile --target=bun-<os>-<arch>`; verify OpenTUI native lib per target), Homebrew formula.
 
-## 6. Verification policy
+## 7. Verification policy
 
 At the end of every phase: `bun run typecheck && bun run lint && bun test`, plus a manual `bun run demo`
 smoke test. Tests never contact a real Argo CD and never perform mutations against real systems.

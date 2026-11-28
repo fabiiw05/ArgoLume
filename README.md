@@ -4,8 +4,8 @@ A terminal UI for [Argo CD](https://argo-cd.readthedocs.io/), built with Bun, Ty
 Browse applications across several Argo CD instances from the keyboard, with explicit context,
 production and read-only indicators.
 
-> **Status:** Phase 1 (MVP, read-only browsing). Sync, Refresh, Diff, Logs and other operations land in
-> Phase 2.
+> **Status:** Phase 2 (core operations). Sync, refresh, the resource tree, diff, manifests, logs, events
+> and sync history are in. Multi-selection, bulk operations and the command palette land in Phase 3.
 
 ## Features
 
@@ -13,9 +13,15 @@ production and read-only indicators.
 - Text and qualifier filtering, quick filters, column sorting
 - Application overview: status, destination, sources (including multi-source), sync policy, last
   operation, conditions, images, external URLs, labels
+- Detail tabs: Resources (tree), Diff, Manifest, Logs, Events and sync History, each loaded on demand
+- Sync (`s`) and sync with options (`S`: prune, dry-run, force), refresh (`r`) and hard refresh (`R`),
+  each behind a confirmation dialog, with the operation tracked to completion
+- Streamed pod logs with follow mode
+- Secret data masked by default in the Diff and Manifest tabs
 - Preview panel and health/sync dashboard that adapt to the terminal size
 - Multiple contexts with an in-app switcher; credentials and caches are isolated per context
-- Polling with backoff on errors, and manual reload
+- Polling with backoff on errors, and manual reload; polling never triggers a reconcile
+- Read-only contexts, and extra confirmation in contexts marked `production`
 - Open an application in the Argo CD Web UI
 - 13 built-in themes with live preview, plus custom YAML themes
 - Customizable keybindings

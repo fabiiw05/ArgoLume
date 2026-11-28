@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { applicationWebUrl } from "../../commands/open-browser.ts"
+import type { SyncCommands } from "../../commands/sync.tsx"
 import type { Layout } from "../../components/layout/compute-layout.ts"
 import { Panel } from "../../components/layout/panel.tsx"
 import { errorLines, MessageBlock, staleLine } from "../../components/status/message-block.tsx"
@@ -22,6 +23,7 @@ interface Props {
   apps: Application[] | undefined
   connection: ConnectionStatus | undefined
   now: number
+  syncCommands: SyncCommands
 }
 
 /** Derives the visible list; exported for tests. */
@@ -34,7 +36,7 @@ export function visibleApplications(
   return sortApplications(filterApplications(filterApplications(apps, quickQuery), query), sort)
 }
 
-export function ApplicationsScreen({ layout, width, apps, connection, now }: Props) {
+export function ApplicationsScreen({ layout, width, apps, connection, now, syncCommands }: Props) {
   const { colors, icons } = useTheme()
   const services = useServices()
   const context = useActiveContext()
@@ -110,6 +112,10 @@ export function ApplicationsScreen({ layout, width, apps, connection, now }: Pro
       )
     },
     quit: () => services.exit(),
+    sync: () => selected && syncCommands.requestSync(selected),
+    syncOptions: () => selected && syncCommands.requestSync(selected, { withOptions: true }),
+    refresh: () => selected && syncCommands.requestRefresh(selected, "normal"),
+    hardRefresh: () => selected && syncCommands.requestRefresh(selected, "hard"),
   })
   useKeyScope("input", {
     submit: () => actions.commitFilter(),

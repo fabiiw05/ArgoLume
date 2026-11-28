@@ -2,6 +2,7 @@ import { useTerminalDimensions } from "@opentui/react"
 import { type QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query"
 import { Component, type ReactNode, useEffect, useMemo, useState } from "react"
 import { describeError } from "./api/errors.ts"
+import { OperationTrackers, useSyncCommands } from "./commands/sync.tsx"
 import { computeLayout } from "./components/layout/compute-layout.ts"
 import { Dashboard } from "./components/layout/dashboard.tsx"
 import { Footer } from "./components/layout/footer.tsx"
@@ -21,6 +22,7 @@ import {
 import { activeScopes, KeymapProvider, useKeyScope } from "./hooks/use-keymap.tsx"
 import { ApplicationDetailScreen } from "./screens/application-detail/application-detail-screen.tsx"
 import { ApplicationsScreen } from "./screens/applications/applications-screen.tsx"
+import { SyncDialog } from "./screens/applications/sync-dialog.tsx"
 import { ContextSwitcher } from "./screens/contexts/context-switcher.tsx"
 import { HelpDialog } from "./screens/help/help-dialog.tsx"
 import { ThemePicker } from "./screens/settings/theme-picker.tsx"
@@ -74,7 +76,12 @@ function ContextView({ contextName, width, height }: { contextName: string; widt
   const context = useActiveContext()
   const screen = useAppStore((s) => s.screen)
   const showPreview = useAppStore((s) => s.showPreview)
+  const overlay = useAppStore((s) => s.overlay)
   const now = useNow()
+  // Owned here (long-lived) rather than in the dialog itself: a `useMutation`
+  // instance stops delivering its per-call onSuccess/onError once its owner
+  // unmounts, and confirming a sync closes the dialog as its first step.
+  const syncCommands = useSyncCommands(contextName)
   const apps = useApplicationsQuery(contextName)
   const version = useVersionQuery(contextName)
   const layout = computeLayout({
@@ -120,6 +127,7 @@ function ContextView({ contextName, width, height }: { contextName: string; widt
             appNamespace={screen.appNamespace}
             placeholder={apps.data?.find((a) => a.key === screen.appKey)}
             now={now}
+            syncCommands={syncCommands}
           />
         ) : (
           <ApplicationsScreen
@@ -128,10 +136,23 @@ function ContextView({ contextName, width, height }: { contextName: string; widt
             apps={apps.data}
             connection={connection}
             now={now}
+            syncCommands={syncCommands}
           />
         )}
       </ScreenErrorBoundary>
       <Footer width={width} scope={scope} />
+      <OperationTrackers contextName={contextName} />
+      {typeof overlay === "object" && overlay?.kind === "sync" ? (
+        <SyncDialog
+          screenWidth={width}
+          screenHeight={height}
+          contextName={contextName}
+          context={context}
+          app={apps.data?.find((a) => a.key === overlay.appKey)}
+          mode={overlay.mode}
+          syncCommands={syncCommands}
+        />
+      ) : null}
     </box>
   )
 }

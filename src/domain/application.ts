@@ -44,6 +44,14 @@ export interface OperationState {
   finishedAt?: string
   initiatedBy?: string
   automated?: boolean
+  retryCount?: number
+  /** Revision requested for this sync (`operation.sync.revision`). */
+  syncRevision?: string
+  syncPrune?: boolean
+  syncDryRun?: boolean
+  /** Revision the sync actually ran against (`syncResult.revision`). */
+  resultRevision?: string
+  resultRevisions?: string[]
 }
 
 export interface ApplicationCondition {
@@ -55,7 +63,10 @@ export interface ApplicationCondition {
 export interface RevisionHistoryEntry {
   id: string
   revision: string
+  revisions?: string[]
   deployedAt?: string
+  deployStartedAt?: string
+  sources: ApplicationSource[]
 }
 
 export interface Application {

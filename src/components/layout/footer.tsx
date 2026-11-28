@@ -1,5 +1,5 @@
 import { useEffect } from "react"
-import { useActions, useAppStore, useServices } from "../../hooks/services.tsx"
+import { useActions, useAppStore, useServices, useTheme } from "../../hooks/services.tsx"
 import type { KeyScope } from "../../keybindings/defaults.ts"
 import { formatKeySequence } from "../../keybindings/keys.ts"
 import type { ThemeToken } from "../../themes/types.ts"
@@ -14,6 +14,7 @@ const HINTS: Record<KeyScope, [KeyScope, string, string][]> = {
     ["list", "cyclePreset", "Quick"],
     ["list", "sortNext", "Sort"],
     ["list", "open", "Details"],
+    ["list", "sync", "Sync"],
     ["list", "openBrowser", "Web"],
     ["global", "contexts", "Context"],
     ["global", "themes", "Theme"],
@@ -22,6 +23,8 @@ const HINTS: Record<KeyScope, [KeyScope, string, string][]> = {
   ],
   detail: [
     ["detail", "scrollDown", "Scroll"],
+    ["detail", "nextTab", "Tabs"],
+    ["detail", "sync", "Sync"],
     ["detail", "openBrowser", "Web"],
     ["global", "help", "Help"],
     ["global", "contexts", "Context"],
@@ -49,7 +52,9 @@ const TOAST_COLOR: Record<string, ThemeToken> = {
 
 export function Footer({ width, scope }: { width: number; scope: KeyScope }) {
   const { keymap } = useServices()
+  const { icons } = useTheme()
   const toast = useAppStore((s) => s.toast)
+  const operationCount = useAppStore((s) => Object.keys(s.trackedOperations).length)
   const { dismissToast } = useActions()
 
   useEffect(() => {
@@ -62,6 +67,17 @@ export function Footer({ width, scope }: { width: number; scope: KeyScope }) {
   if (toast) {
     segments.push(
       { text: ` ${toast.message} `, fg: "background", bg: TOAST_COLOR[toast.level], bold: true },
+      { text: "  " },
+    )
+  }
+  if (operationCount > 0) {
+    segments.push(
+      {
+        text: ` ${icons.operation.Running} syncing: ${operationCount} `,
+        fg: "background",
+        bg: "info",
+        bold: true,
+      },
       { text: "  " },
     )
   }

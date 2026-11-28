@@ -12,6 +12,7 @@ export interface RecordedRequest {
   path: string
   search: string
   authorization: string | null
+  body: unknown
 }
 
 /**
@@ -27,11 +28,20 @@ export function startMockArgoCd(options: MockServerOptions) {
     port: 0,
     async fetch(req) {
       const url = new URL(req.url)
+      const isMutation = req.method !== "GET" && req.method !== "HEAD"
+      const bodyText = isMutation ? await req.text().catch(() => "") : ""
+      let body: unknown
+      try {
+        body = bodyText ? JSON.parse(bodyText) : undefined
+      } catch {
+        body = bodyText
+      }
       requests.push({
         method: req.method,
         path: url.pathname,
         search: url.search,
         authorization: req.headers.get("authorization"),
+        body,
       })
       if (state.delayMs > 0) await Bun.sleep(state.delayMs)
       if (state.failNext > 0) {
@@ -49,9 +59,7 @@ export function startMockArgoCd(options: MockServerOptions) {
           { status: 401 },
         )
       }
-      if (req.method !== "GET")
-        return Response.json({ message: "mutations not expected in tests" }, { status: 418 })
-      if (url.pathname === "/api/v1/applications") {
+      if (url.pathname === "/api/v1/applications" && req.method === "GET") {
         const ns = url.searchParams.get("appNamespace")
         const projects = url.searchParams.getAll("projects")
         const items = apps
@@ -59,9 +67,9 @@ export function startMockArgoCd(options: MockServerOptions) {
           .filter((a) => projects.length === 0 || projects.includes(a.spec?.project ?? ""))
         return Response.json({ metadata: { resourceVersion: "1" }, items })
       }
-      const match = /^\/api\/v1\/applications\/([^/]+)$/.exec(url.pathname)
-      if (match) {
-        const name = decodeURIComponent(match[1] ?? "")
+      const appMatch = /^\/api\/v1\/applications\/([^/]+)$/.exec(url.pathname)
+      if (appMatch && req.method === "GET") {
+        const name = decodeURIComponent(appMatch[1] ?? "")
         const app = apps.find((a) => a.metadata.name === name)
         if (!app)
           return Response.json(
@@ -70,6 +78,59 @@ export function startMockArgoCd(options: MockServerOptions) {
           )
         return Response.json(app)
       }
+      const syncMatch = /^\/api\/v1\/applications\/([^/]+)\/sync$/.exec(url.pathname)
+      if (syncMatch && req.method === "POST") {
+        const name = decodeURIComponent(syncMatch[1] ?? "")
+        const app = apps.find((a) => a.metadata.name === name)
+        if (!app) return Response.json({ code: 5, message: "not found" }, { status: 404 })
+        return Response.json(app)
+      }
+      const treeMatch = /^\/api\/v1\/applications\/([^/]+)\/resource-tree$/.exec(url.pathname)
+      if (treeMatch && req.method === "GET") {
+        return Response.json({
+          nodes: [
+            { kind: "Deployment", name: "api", namespace: "ns", uid: "dep-1" },
+            {
+              kind: "ReplicaSet",
+              name: "api-rs",
+              namespace: "ns",
+              uid: "rs-1",
+              parentRefs: [{ kind: "Deployment", name: "api", namespace: "ns", uid: "dep-1" }],
+            },
+          ],
+        })
+      }
+      const managedMatch = /^\/api\/v1\/applications\/([^/]+)\/managed-resources$/.exec(url.pathname)
+      if (managedMatch && req.method === "GET") {
+        return Response.json({
+          items: [{ kind: "Secret", namespace: "ns", name: "secret", diff: "", modified: false }],
+        })
+      }
+      const eventsMatch = /^\/api\/v1\/applications\/([^/]+)\/events$/.exec(url.pathname)
+      if (eventsMatch && req.method === "GET") {
+        return Response.json({ items: [{ type: "Normal", reason: "Scheduled", count: 1 }] })
+      }
+      const logsMatch = /^\/api\/v1\/applications\/([^/]+)\/logs$/.exec(url.pathname)
+      if (logsMatch && req.method === "GET") {
+        const lines = ['{"result":{"content":"log-line-1","podName":"api-0"}}\n']
+        const stream = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            const encoder = new TextEncoder()
+            for (const line of lines) {
+              controller.enqueue(encoder.encode(line))
+              await Bun.sleep(5)
+            }
+            if (url.searchParams.get("follow") === "true") {
+              controller.enqueue(
+                encoder.encode('{"result":{"content":"log-line-2","podName":"api-0","last":true}}\n'),
+              )
+            }
+            controller.close()
+          },
+        })
+        return new Response(stream, { status: 200, headers: { "content-type": "application/json" } })
+      }
+      if (isMutation) return Response.json({ message: "mutations not expected in tests" }, { status: 418 })
       return Response.json({ message: "not found" }, { status: 404 })
     },
   })

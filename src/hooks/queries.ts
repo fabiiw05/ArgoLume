@@ -1,10 +1,16 @@
-import { type Query, QueryClient, useQuery } from "@tanstack/react-query"
+import { environmentManager } from "@tanstack/query-core"
+import { type Query, QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { ApplicationRef } from "../api/data-source.ts"
 import { ArgoApiError, isArgoApiError } from "../api/errors.ts"
+import { assertWritable } from "../commands/guard.ts"
 import type { Application, ArgoVersion } from "../domain/application.ts"
+import type { ArgoEvent, ManagedResource, RefreshMode, SyncRequest } from "../domain/resource.ts"
+import type { ResourceTreeNode } from "../domain/resource-tree.ts"
 import { useServices } from "./services.tsx"
 
 export const MAX_BACKOFF_MS = 5 * 60_000
+/** Floor for the fast poll used while a sync operation is in flight. */
+export const OPERATION_POLL_FLOOR_MS = 2_000
 
 /**
  * Query keys are always namespaced by context so data from different Argo CD
@@ -16,9 +22,26 @@ export const queryKeys = {
   applications: (context: string) => ["ctx", context, "applications"] as const,
   application: (context: string, ref: ApplicationRef) =>
     ["ctx", context, "application", ref.namespace ?? "", ref.name] as const,
+  resourceTree: (context: string, ref: ApplicationRef) =>
+    ["ctx", context, "resource-tree", ref.namespace ?? "", ref.name] as const,
+  managedResources: (context: string, ref: ApplicationRef) =>
+    ["ctx", context, "managed-resources", ref.namespace ?? "", ref.name] as const,
+  events: (context: string, ref: ApplicationRef) =>
+    ["ctx", context, "events", ref.namespace ?? "", ref.name] as const,
+}
+
+/**
+ * TanStack Query decides it runs on a server when `window` is missing, and a
+ * "server" never schedules `refetchInterval`. Bun has no `window`, so without
+ * this override no polling would ever fire. ArgoLume is a long-running
+ * interactive process, so the browser-like behaviour is the correct one.
+ */
+export function enableLiveRefetch(): void {
+  environmentManager.setIsServer(() => false)
 }
 
 export function createQueryClient(options: { retryDelayMs?: number } = {}): QueryClient {
+  enableLiveRefetch()
   return new QueryClient({
     defaultOptions: {
       queries: {
@@ -78,6 +101,104 @@ export function useApplicationQuery(contextName: string, ref: ApplicationRef, pl
     queryFn: ({ signal }) => contexts.dataSource(contextName).getApplication(ref, signal),
     placeholderData: placeholder,
     refetchInterval: backoff<Application>(config.refresh.interval),
+  })
+}
+
+/**
+ * Fast poll of the single application, used while a sync operation is in
+ * flight. Shares the application query's cache entry, so this just adds a
+ * tighter `refetchInterval` on top while `enabled`. Never sends `refresh`.
+ */
+export function useOperationQuery(
+  contextName: string,
+  ref: ApplicationRef,
+  options: { enabled: boolean; intervalMs?: number },
+) {
+  const { contexts } = useServices()
+  const baseMs = Math.max(OPERATION_POLL_FLOOR_MS, options.intervalMs ?? OPERATION_POLL_FLOOR_MS)
+  return useQuery<Application, Error>({
+    queryKey: queryKeys.application(contextName, ref),
+    queryFn: ({ signal }) => contexts.dataSource(contextName).getApplication(ref, signal),
+    enabled: options.enabled,
+    refetchInterval: backoff<Application>(baseMs),
+  })
+}
+
+export function useResourceTreeQuery(
+  contextName: string,
+  ref: ApplicationRef,
+  options: { enabled?: boolean } = {},
+) {
+  const { contexts, config } = useServices()
+  return useQuery<ResourceTreeNode[], Error>({
+    queryKey: queryKeys.resourceTree(contextName, ref),
+    queryFn: ({ signal }) => contexts.dataSource(contextName).getResourceTree(ref, signal),
+    enabled: options.enabled ?? false,
+    refetchInterval: backoff<ResourceTreeNode[]>(config.refresh.interval),
+  })
+}
+
+export function useManagedResourcesQuery(
+  contextName: string,
+  ref: ApplicationRef,
+  options: { enabled?: boolean } = {},
+) {
+  const { contexts, config } = useServices()
+  return useQuery<ManagedResource[], Error>({
+    queryKey: queryKeys.managedResources(contextName, ref),
+    queryFn: ({ signal }) => contexts.dataSource(contextName).getManagedResources(ref, signal),
+    enabled: options.enabled ?? false,
+    staleTime: 60_000,
+    refetchInterval: backoff<ManagedResource[]>(Math.max(config.refresh.interval * 4, 60_000)),
+  })
+}
+
+export function useApplicationEventsQuery(
+  contextName: string,
+  ref: ApplicationRef,
+  options: { enabled?: boolean } = {},
+) {
+  const { contexts, config } = useServices()
+  return useQuery<ArgoEvent[], Error>({
+    queryKey: queryKeys.events(contextName, ref),
+    queryFn: ({ signal }) => contexts.dataSource(contextName).getApplicationEvents(ref, signal),
+    enabled: options.enabled ?? false,
+    staleTime: 30_000,
+    refetchInterval: backoff<ArgoEvent[]>(Math.max(config.refresh.interval * 2, 30_000)),
+  })
+}
+
+/** Guarded by `commands/guard.ts` before ever touching the data source. */
+export function useSyncMutation(contextName: string) {
+  const { contexts } = useServices()
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ ref, request }: { ref: ApplicationRef; request: SyncRequest }) => {
+      assertWritable(contexts.get(contextName), "Sync")
+      return contexts.dataSource(contextName).syncApplication(ref, request)
+    },
+    onSettled: (_data, _error, variables) => {
+      if (!variables) return
+      queryClient.invalidateQueries({ queryKey: queryKeys.application(contextName, variables.ref) })
+      queryClient.invalidateQueries({ queryKey: queryKeys.applications(contextName) })
+    },
+  })
+}
+
+/** Guarded by `commands/guard.ts` before ever touching the data source. */
+export function useRefreshMutation(contextName: string) {
+  const { contexts } = useServices()
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ ref, mode }: { ref: ApplicationRef; mode: RefreshMode }) => {
+      assertWritable(contexts.get(contextName), mode === "hard" ? "Hard refresh" : "Refresh")
+      return contexts.dataSource(contextName).refreshApplication(ref, mode)
+    },
+    onSettled: (_data, _error, variables) => {
+      if (!variables) return
+      queryClient.invalidateQueries({ queryKey: queryKeys.application(contextName, variables.ref) })
+      queryClient.invalidateQueries({ queryKey: queryKeys.applications(contextName) })
+    },
   })
 }
 

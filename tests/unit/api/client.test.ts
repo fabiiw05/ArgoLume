@@ -181,4 +181,21 @@ describe("read-only enforcement in the client", () => {
     await client.request("POST", "/api/v1/applications/grafana/sync", { schema: z.unknown(), body: {} })
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
+
+  test("blocks refresh= GETs, which reconcile server-side, but not plain reads", async () => {
+    const { client, fetchMock } = makeClient(() => json({}), { readOnly: true })
+    expect(client.isMutation("GET", "/api/v1/applications/grafana")).toBe(false)
+    for (const refresh of ["normal", "hard"] as const) {
+      const error = (await client
+        .request("GET", "/api/v1/applications/grafana", { query: { refresh }, schema: z.unknown() })
+        .catch((e) => e)) as ArgoApiError
+      expect(error.kind).toBe("read-only")
+    }
+    expect(fetchMock).not.toHaveBeenCalled()
+    await client.request("GET", "/api/v1/applications/grafana", {
+      query: { appNamespace: "argocd" },
+      schema: z.unknown(),
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
 })

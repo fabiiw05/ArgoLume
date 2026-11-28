@@ -5,12 +5,26 @@ export type Screen =
   | { name: "applications" }
   | { name: "application-detail"; appKey: string; appName: string; appNamespace: string }
 
-export type Overlay = "help" | "contexts" | "themes" | null
+export type SyncDialogMode = "sync" | "syncOptions" | "hardRefresh"
+
+export type Overlay =
+  | "help"
+  | "contexts"
+  | "themes"
+  | { kind: "sync"; appKey: string; mode: SyncDialogMode }
+  | null
 
 export interface Toast {
   message: string
   level: "info" | "success" | "warning" | "error"
   id: number
+}
+
+/** A sync operation being polled to completion; keyed by application key in the store. */
+export interface TrackedOperation {
+  appKey: string
+  ref: { name: string; namespace?: string }
+  startedAt: number
 }
 
 export interface AppState {
@@ -30,6 +44,8 @@ export interface AppState {
   cursorKey: string | undefined
   showPreview: boolean
   toast: Toast | undefined
+  /** Sync operations currently being polled to completion, keyed by application key. */
+  trackedOperations: Record<string, TrackedOperation>
 }
 
 export interface AppActions {
@@ -39,6 +55,10 @@ export interface AppActions {
   openDetail(app: { key: string; name: string; namespace: string }): void
   back(): void
   setOverlay(overlay: Overlay): void
+  /** True while a text input (filter, or a confirmation dialog's typed-name field) owns the keyboard. */
+  setInputMode(active: boolean): void
+  trackOperation(op: TrackedOperation): void
+  untrackOperation(appKey: string): void
   startFilter(): void
   setFilterDraft(text: string): void
   commitFilter(): void
@@ -72,12 +92,20 @@ export function createAppStore(initial: Partial<AppState> = {}) {
     cursorKey: undefined,
     showPreview: true,
     toast: undefined,
+    trackedOperations: {},
     ...initial,
 
     setContext: (name) => {
       if (name === get().contextName) return
       // Per-context navigation state must not leak into another instance.
-      set({ contextName: name, screen: { name: "applications" }, cursorKey: undefined, overlay: null })
+      set({
+        contextName: name,
+        screen: { name: "applications" },
+        cursorKey: undefined,
+        overlay: null,
+        inputMode: false,
+        trackedOperations: {},
+      })
     },
     setTheme: (id) => set({ themeId: id, previewThemeId: undefined }),
     setPreviewTheme: (id) => set({ previewThemeId: id }),
@@ -92,6 +120,15 @@ export function createAppStore(initial: Partial<AppState> = {}) {
       }),
     back: () => set({ screen: { name: "applications" } }),
     setOverlay: (overlay) => set({ overlay, previewThemeId: undefined }),
+    setInputMode: (active) => set({ inputMode: active }),
+    trackOperation: (op) => set((s) => ({ trackedOperations: { ...s.trackedOperations, [op.appKey]: op } })),
+    untrackOperation: (appKey) =>
+      set((s) => {
+        if (!(appKey in s.trackedOperations)) return {}
+        const rest = { ...s.trackedOperations }
+        delete rest[appKey]
+        return { trackedOperations: rest }
+      }),
     startFilter: () => set((s) => ({ inputMode: true, filterDraft: s.filterQuery })),
     setFilterDraft: (text) => set({ filterDraft: text }),
     commitFilter: () => set((s) => ({ inputMode: false, filterQuery: s.filterDraft.trim() })),

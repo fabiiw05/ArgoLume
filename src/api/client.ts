@@ -2,7 +2,7 @@ import { homedir } from "node:os"
 import type { z } from "zod"
 import type { CredentialProvider } from "../auth/credentials.ts"
 import { ArgoApiError, errorFromStatus } from "./errors.ts"
-import { apiErrorBodySchema } from "./schemas.ts"
+import { apiErrorBodySchema, streamEnvelopeSchema } from "./schemas.ts"
 
 export type HttpMethod = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE"
 
@@ -28,6 +28,28 @@ export interface RequestOptions<T> {
   body?: unknown
   schema: z.ZodType<T>
   signal?: AbortSignal
+}
+
+export interface StreamOptions<T> {
+  query?: Record<string, string | string[] | undefined>
+  schema: z.ZodType<T>
+  signal?: AbortSignal
+}
+
+/** grpc-gateway error codes seen in-band on streamed responses, mapped to HTTP status for `errorFromStatus`. */
+function grpcCodeToHttpStatus(code: number | undefined): number {
+  switch (code) {
+    case 16:
+      return 401
+    case 7:
+      return 403
+    case 5:
+      return 404
+    case 3:
+      return 400
+    default:
+      return 500
+  }
 }
 
 /**
@@ -80,14 +102,17 @@ export class ArgoHttpClient {
     this.userAgent = options.userAgent ?? "argolume"
   }
 
-  isMutation(method: HttpMethod, path: string): boolean {
-    if (method === "GET" || method === "HEAD") return false
+  isMutation(method: HttpMethod, path: string, query?: RequestOptions<unknown>["query"]): boolean {
+    if (method === "GET" || method === "HEAD") {
+      // `refresh=` makes Argo CD reconcile, so it changes state despite being a GET.
+      return query?.refresh !== undefined
+    }
     return !NON_MUTATING_WRITES.has(`${method} ${path}`)
   }
 
   /** Throws when a mutation is attempted against a read-only context. */
-  assertWritable(method: HttpMethod, path: string): void {
-    if (this.readOnly && this.isMutation(method, path)) {
+  assertWritable(method: HttpMethod, path: string, query?: RequestOptions<unknown>["query"]): void {
+    if (this.readOnly && this.isMutation(method, path, query)) {
       throw new ArgoApiError(
         "read-only",
         `Context "${this.contextName}" is read-only; ${method} ${path} was blocked`,
@@ -108,7 +133,7 @@ export class ArgoHttpClient {
   }
 
   async request<T>(method: HttpMethod, path: string, options: RequestOptions<T>): Promise<T> {
-    this.assertWritable(method, path)
+    this.assertWritable(method, path, options.query)
 
     const token = await this.credentials.getToken()
     const headers: Record<string, string> = { Accept: "application/json", "User-Agent": this.userAgent }
@@ -162,6 +187,114 @@ export class ArgoHttpClient {
     if (!parsed.success) {
       throw new ArgoApiError("invalid-response", `Unexpected response shape from ${path}`, {
         status: response.status,
+        cause: parsed.error,
+      })
+    }
+    return parsed.data
+  }
+
+  /**
+   * Streams line-delimited JSON (grpc-gateway `{"result":...}` / `{"error":...}`
+   * envelopes). `timeoutMs` only bounds the wait for response headers: once
+   * they arrive, a `follow` stream runs until the caller's `signal` aborts.
+   */
+  async *stream<T>(method: HttpMethod, path: string, options: StreamOptions<T>): AsyncGenerator<T> {
+    this.assertWritable(method, path, options.query)
+
+    const token = await this.credentials.getToken()
+    const headers: Record<string, string> = { Accept: "application/json", "User-Agent": this.userAgent }
+    if (token) headers.Authorization = `Bearer ${token}`
+
+    const timeout = AbortSignal.timeout(this.timeoutMs)
+    const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
+
+    const tls: Record<string, unknown> = {}
+    if (this.insecure) tls.rejectUnauthorized = false
+    if (this.caFile) tls.ca = await Bun.file(this.caFile).text()
+
+    let response: Response
+    try {
+      signal.throwIfAborted()
+      response = await this.fetchImpl(this.buildUrl(path, options.query), {
+        method,
+        headers,
+        signal,
+        ...(Object.keys(tls).length > 0 ? { tls } : {}),
+      } as RequestInit)
+    } catch (error) {
+      throw this.toTransportError(error, options.signal, timeout)
+    }
+
+    if (!response.ok) {
+      const text = await response.text().catch(() => "")
+      let message: string | undefined
+      try {
+        const parsed = apiErrorBodySchema.safeParse(JSON.parse(text))
+        if (parsed.success) message = parsed.data.message || parsed.data.error
+      } catch {
+        message = text.slice(0, 200) || undefined
+      }
+      throw errorFromStatus(response.status, message, this.contextName)
+    }
+    if (!response.body) return
+
+    // Headers arrived: the header timeout no longer applies, only the caller's own signal does.
+    const reader = response.body.getReader()
+    const onAbort = () => void reader.cancel().catch(() => {})
+    options.signal?.addEventListener("abort", onAbort, { once: true })
+    const decoder = new TextDecoder()
+    let buffer = ""
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (options.signal?.aborted) throw new ArgoApiError("cancelled", "Request cancelled")
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        let newlineIndex = buffer.indexOf("\n")
+        while (newlineIndex >= 0) {
+          const line = buffer.slice(0, newlineIndex).trim()
+          buffer = buffer.slice(newlineIndex + 1)
+          if (line) yield this.parseStreamLine(line, options.schema, path)
+          newlineIndex = buffer.indexOf("\n")
+        }
+      }
+      const rest = buffer.trim()
+      if (rest) yield this.parseStreamLine(rest, options.schema, path)
+    } catch (error) {
+      if (error instanceof ArgoApiError) throw error
+      if (options.signal?.aborted) throw new ArgoApiError("cancelled", "Request cancelled", { cause: error })
+      throw new ArgoApiError(
+        "network",
+        `Stream from ${path} failed: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      )
+    } finally {
+      options.signal?.removeEventListener("abort", onAbort)
+      reader.releaseLock()
+    }
+  }
+
+  private parseStreamLine<T>(line: string, schema: z.ZodType<T>, path: string): T {
+    let json: unknown
+    try {
+      json = JSON.parse(line)
+    } catch (error) {
+      throw new ArgoApiError("invalid-response", `Response from ${path} is not valid NDJSON`, {
+        cause: error,
+      })
+    }
+    const envelope = streamEnvelopeSchema.safeParse(json)
+    if (envelope.success && envelope.data.error) {
+      throw errorFromStatus(
+        grpcCodeToHttpStatus(envelope.data.error.code),
+        envelope.data.error.message,
+        this.contextName,
+      )
+    }
+    const payload = envelope.success && envelope.data.result !== undefined ? envelope.data.result : json
+    const parsed = schema.safeParse(payload)
+    if (!parsed.success) {
+      throw new ArgoApiError("invalid-response", `Unexpected stream item shape from ${path}`, {
         cause: parsed.error,
       })
     }

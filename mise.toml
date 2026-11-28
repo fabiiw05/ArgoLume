@@ -3,6 +3,7 @@
 # Toolchain for ArgoLume. Run `mise install` once, then use `mise run <task>`.
 # Bun is the only required tool: it runs the app, the tests, tsc and biome.
 [tools]
+argocd = "3.6.3"
 bun = "1.4.5"
 
 # Tasks delegate to package.json scripts so there is a single source of truth.

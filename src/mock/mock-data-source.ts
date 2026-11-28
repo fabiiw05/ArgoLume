@@ -1,9 +1,25 @@
 import type { ApplicationRef, ArgoDataSource, ListApplicationsOptions } from "../api/data-source.ts"
 import { ArgoApiError } from "../api/errors.ts"
-import { toApplication } from "../api/mappers.ts"
+import { toApplication, toArgoEvent, toManagedResource, toResourceNode } from "../api/mappers.ts"
 import type { ApiApplication } from "../api/schemas.ts"
 import type { Application, ArgoVersion } from "../domain/application.ts"
-import { createRng, generateApplications } from "./generator.ts"
+import type {
+  ArgoEvent,
+  LogEntry,
+  LogQuery,
+  ManagedResource,
+  RefreshMode,
+  SyncRequest,
+} from "../domain/resource.ts"
+import { buildResourceTree, type ResourceTreeNode } from "../domain/resource-tree.ts"
+import {
+  createRng,
+  generateApplications,
+  generateEvents,
+  generateLogLines,
+  generateManagedResources,
+  generateResourceTree,
+} from "./generator.ts"
 
 export type MockFailure = "authentication" | "network"
 
@@ -17,6 +33,9 @@ export interface MockDataSourceOptions {
   /** Simulated latency in ms (0 in tests). */
   latencyMs?: number
 }
+
+/** Number of polls a sync operation stays "Running" before settling. */
+const OPERATION_TICKS_TO_SETTLE = 3
 
 function delay(ms: number, signal?: AbortSignal): Promise<void> {
   if (ms <= 0) return Promise.resolve()
@@ -33,9 +52,19 @@ function delay(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
+/** Small stable hash so per-app demo data (resource tree) stays fixed across calls. */
+function hashString(value: string): number {
+  let h = 2166136261
+  for (let i = 0; i < value.length; i++) {
+    h ^= value.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return h >>> 0
+}
+
 /**
- * In-memory Argo CD used by `--demo` and tests. It never performs network
- * I/O and has no mutation methods at all.
+ * In-memory Argo CD used by `--demo` and tests. Mutations only ever touch
+ * the in-memory app list; there is no network I/O.
  */
 export class MockArgoDataSource implements ArgoDataSource {
   readonly kind = "mock" as const
@@ -45,7 +74,10 @@ export class MockArgoDataSource implements ArgoDataSource {
   private readonly apps: ApiApplication[]
   private readonly failure?: MockFailure
   private readonly latencyMs: number
+  private readonly seed: number
   private readonly rng: () => number
+  private readonly pendingOps = new Map<string, { ticks: number; outcome: "Succeeded" | "Failed" }>()
+  private readonly resourceTrees = new Map<string, ResourceTreeNode[]>()
   private polls = 0
 
   constructor(options: MockDataSourceOptions) {
@@ -53,6 +85,7 @@ export class MockArgoDataSource implements ArgoDataSource {
     this.readOnly = options.readOnly
     this.failure = options.failure
     this.latencyMs = options.latencyMs ?? 120
+    this.seed = options.seed
     this.rng = createRng(options.seed + 7)
     this.apps = generateApplications({
       count: options.count,
@@ -80,12 +113,47 @@ export class MockArgoDataSource implements ArgoDataSource {
     }
   }
 
-  /** Makes the demo feel alive: progressing apps settle, a few apps drift. */
+  private findApp(ref: ApplicationRef): ApiApplication {
+    const app = this.apps.find(
+      (a) => a.metadata.name === ref.name && (!ref.namespace || a.metadata.namespace === ref.namespace),
+    )
+    if (!app) throw new ArgoApiError("not-found", `application "${ref.name}" not found`, { status: 404 })
+    return app
+  }
+
+  /** Advances any in-flight sync operation by one tick, unconditionally (operation tracking must be testable at zero latency). */
+  private progressOperations(): void {
+    for (const app of this.apps) {
+      const pending = this.pendingOps.get(app.metadata.name)
+      if (!pending) continue
+      pending.ticks++
+      if (pending.ticks < OPERATION_TICKS_TO_SETTLE) continue
+      this.pendingOps.delete(app.metadata.name)
+      app.status ??= {}
+      const status = app.status
+      if (status.operationState) {
+        status.operationState.phase = pending.outcome
+        status.operationState.finishedAt = new Date().toISOString()
+        status.operationState.message =
+          pending.outcome === "Succeeded"
+            ? "successfully synced (all tasks run)"
+            : "one or more objects failed to apply, reason: admission webhook denied the request"
+      }
+      status.health =
+        pending.outcome === "Succeeded"
+          ? { status: "Healthy" }
+          : { status: "Degraded", message: "Deployment has minimum availability: false" }
+      status.sync = { ...status.sync, status: pending.outcome === "Succeeded" ? "Synced" : "OutOfSync" }
+    }
+  }
+
+  /** Makes the demo feel alive: progressing apps settle, a few apps drift. Disabled at zero latency so tests stay deterministic. */
   private evolve(): void {
     this.polls++
     for (const app of this.apps) {
       const status = app.status
       if (!status?.health) continue
+      if (this.pendingOps.has(app.metadata.name)) continue
       if (status.health.status === "Progressing" && this.rng() < 0.3) {
         status.health.status = "Healthy"
         if (status.operationState?.phase === "Running") {
@@ -113,6 +181,7 @@ export class MockArgoDataSource implements ArgoDataSource {
     signal?: AbortSignal,
   ): Promise<Application[]> {
     await this.simulate(signal)
+    this.progressOperations()
     if (this.polls > 0 || this.latencyMs > 0) this.evolve()
     return this.apps
       .filter((a) => !options.appNamespace || a.metadata.namespace === options.appNamespace)
@@ -122,10 +191,106 @@ export class MockArgoDataSource implements ArgoDataSource {
 
   async getApplication(ref: ApplicationRef, signal?: AbortSignal): Promise<Application> {
     await this.simulate(signal)
-    const app = this.apps.find(
-      (a) => a.metadata.name === ref.name && (!ref.namespace || a.metadata.namespace === ref.namespace),
-    )
-    if (!app) throw new ArgoApiError("not-found", `application "${ref.name}" not found`, { status: 404 })
+    this.progressOperations()
+    if (this.polls > 0 || this.latencyMs > 0) this.evolve()
+    const app = this.findApp(ref)
     return toApplication(structuredClone(app))
+  }
+
+  /** Mirrors `ArgoHttpClient.assertWritable()` so demo contexts behave like real ones. */
+  private assertWritable(action: string): void {
+    if (!this.readOnly) return
+    throw new ArgoApiError("read-only", `Context "${this.contextName}" is read-only; ${action} was blocked`, {
+      hint: "Disable readOnly for this context in config.yaml (and omit --readonly) to allow changes.",
+    })
+  }
+
+  async syncApplication(
+    ref: ApplicationRef,
+    request: SyncRequest,
+    signal?: AbortSignal,
+  ): Promise<Application> {
+    this.assertWritable("sync")
+    await this.simulate(signal)
+    const app = this.findApp(ref)
+    app.status ??= {}
+    const status = app.status
+    const revision = request.revision || status.sync?.revision || app.spec?.source?.targetRevision || "HEAD"
+    const failingArchetype = (status.conditions ?? []).some((c) => c.type === "ComparisonError")
+    status.operationState = {
+      phase: "Running",
+      message: `waiting for healthy state of apps/Deployment/${app.metadata.name}`,
+      startedAt: new Date().toISOString(),
+      operation: {
+        initiatedBy: { username: "demo" },
+        sync: { revision, prune: request.prune, dryRun: request.dryRun },
+      },
+      syncResult: { revision },
+    }
+    status.health = { status: "Progressing" }
+    status.sync = { ...status.sync, status: "Synced", revision }
+    this.pendingOps.set(app.metadata.name, { ticks: 0, outcome: failingArchetype ? "Failed" : "Succeeded" })
+    return toApplication(structuredClone(app))
+  }
+
+  async refreshApplication(
+    ref: ApplicationRef,
+    mode: RefreshMode,
+    signal?: AbortSignal,
+  ): Promise<Application> {
+    // `refresh=` triggers reconciliation server-side, so it is a write.
+    this.assertWritable(mode === "hard" ? "hard refresh" : "refresh")
+    await this.simulate(signal)
+    const app = this.findApp(ref)
+    app.status ??= {}
+    app.status.reconciledAt = new Date().toISOString()
+    return toApplication(structuredClone(app))
+  }
+
+  async getResourceTree(ref: ApplicationRef, signal?: AbortSignal): Promise<ResourceTreeNode[]> {
+    await this.simulate(signal)
+    const app = this.findApp(ref)
+    const cached = this.resourceTrees.get(app.metadata.name)
+    if (cached) return cached
+    const namespace = app.spec?.destination?.namespace || "default"
+    const rng = createRng(this.seed ^ hashString(app.metadata.name))
+    const nodes = generateResourceTree(app.metadata.name, namespace, rng).map(toResourceNode)
+    const tree = buildResourceTree(nodes)
+    this.resourceTrees.set(app.metadata.name, tree)
+    return tree
+  }
+
+  async getManagedResources(ref: ApplicationRef, signal?: AbortSignal): Promise<ManagedResource[]> {
+    await this.simulate(signal)
+    const app = this.findApp(ref)
+    const namespace = app.spec?.destination?.namespace || "default"
+    return generateManagedResources(app.metadata.name, namespace).map(toManagedResource)
+  }
+
+  async getApplicationEvents(ref: ApplicationRef, signal?: AbortSignal): Promise<ArgoEvent[]> {
+    await this.simulate(signal)
+    const app = this.findApp(ref)
+    const namespace = app.spec?.destination?.namespace || "default"
+    return generateEvents(app.metadata.name, namespace, Date.now()).map(toArgoEvent)
+  }
+
+  async *streamLogs(ref: ApplicationRef, query: LogQuery, signal?: AbortSignal): AsyncIterable<LogEntry> {
+    await this.simulate(signal)
+    const app = this.findApp(ref)
+    const podName = query.podName || `${app.metadata.name}-pod-0`
+    const tail = query.tailLines && query.tailLines > 0 ? Math.min(query.tailLines, 12) : 12
+    const follow = query.follow ?? false
+    const lines = [...generateLogLines(podName, tail), ...(follow ? generateLogLines(podName, 4, tail) : [])]
+    for (let i = 0; i < lines.length; i++) {
+      if (signal?.aborted) throw new ArgoApiError("cancelled", "Request cancelled")
+      await delay(i >= tail ? (this.latencyMs > 0 ? 50 : 1) : 0, signal)
+      if (signal?.aborted) throw new ArgoApiError("cancelled", "Request cancelled")
+      yield {
+        content: lines[i] as string,
+        podName,
+        timestamp: new Date().toISOString(),
+        last: i === lines.length - 1,
+      }
+    }
   }
 }

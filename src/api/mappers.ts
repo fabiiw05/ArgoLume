@@ -7,7 +7,17 @@ import {
   normalizeSync,
   type SourceType,
 } from "../domain/application.ts"
-import type { ApiApplication, ApiApplicationSource, ApiVersion } from "./schemas.ts"
+import type { ArgoEvent, LogEntry, ManagedResource, ResourceNode } from "../domain/resource.ts"
+import type {
+  ApiApplication,
+  ApiApplicationSource,
+  ApiEvent,
+  ApiLogEntry,
+  ApiResourceDiff,
+  ApiResourceNode,
+  ApiResourceRef,
+  ApiVersion,
+} from "./schemas.ts"
 
 function sourceType(source: ApiApplicationSource, reported?: string): SourceType {
   if (source.helm || source.chart) return "Helm"
@@ -50,11 +60,18 @@ export function toApplication(raw: ApiApplication): Application {
   const autoSyncEnabled = automated ? automated.enabled !== false : false
   const op = status.operationState
   const phase = normalizePhase(op?.phase)
-  const history = (status.history ?? []).map((h) => ({
-    id: String(h.id ?? ""),
-    revision: h.revision ?? h.revisions?.[0] ?? "",
-    deployedAt: h.deployedAt,
-  }))
+  const history = (status.history ?? []).map((h) => {
+    const historyMultiSource = (h.sources?.length ?? 0) > 0
+    const historySources = historyMultiSource ? (h.sources ?? []) : h.source ? [h.source] : []
+    return {
+      id: String(h.id ?? ""),
+      revision: h.revision ?? h.revisions?.[0] ?? "",
+      revisions: h.revisions,
+      deployedAt: h.deployedAt,
+      deployStartedAt: h.deployStartedAt,
+      sources: historySources.map((s) => mapSource(s)),
+    }
+  })
   const lastHistory = history.at(-1)
   const namespace = raw.metadata.namespace ?? ""
 
@@ -79,6 +96,12 @@ export function toApplication(raw: ApiApplication): Application {
           finishedAt: op?.finishedAt,
           initiatedBy: op?.operation?.initiatedBy?.username,
           automated: op?.operation?.initiatedBy?.automated,
+          retryCount: op?.retryCount !== undefined ? Number(op.retryCount) : undefined,
+          syncRevision: op?.operation?.sync?.revision,
+          syncPrune: op?.operation?.sync?.prune,
+          syncDryRun: op?.operation?.sync?.dryRun,
+          resultRevision: op?.syncResult?.revision,
+          resultRevisions: op?.syncResult?.revisions,
         }
       : undefined,
     destination: {
@@ -109,4 +132,80 @@ export function toApplication(raw: ApiApplication): Application {
 
 export function toVersion(raw: ApiVersion): ArgoVersion {
   return { version: raw.Version ?? "unknown", buildDate: raw.BuildDate, platform: raw.Platform }
+}
+
+function mapResourceRef(raw: ApiResourceRef): ResourceNode["parentRefs"][number] {
+  return {
+    group: raw.group || undefined,
+    version: raw.version || undefined,
+    kind: raw.kind || "Unknown",
+    name: raw.name ?? "",
+    namespace: raw.namespace || undefined,
+    uid: raw.uid || undefined,
+  }
+}
+
+/**
+ * The resource-tree endpoint carries health but never sync status — that
+ * only exists on `Application.status.resources[]`, which this pass does not
+ * map. `syncStatus` is therefore always "Unknown" here.
+ */
+export function toResourceNode(raw: ApiResourceNode): ResourceNode {
+  return {
+    group: raw.group || undefined,
+    version: raw.version || undefined,
+    kind: raw.kind || "Unknown",
+    name: raw.name ?? "",
+    namespace: raw.namespace || undefined,
+    uid: raw.uid || undefined,
+    parentRefs: (raw.parentRefs ?? []).map(mapResourceRef),
+    health: raw.health?.status
+      ? { status: normalizeHealth(raw.health.status), message: raw.health.message }
+      : undefined,
+    syncStatus: "Unknown",
+    createdAt: raw.createdAt,
+    images: raw.images ?? [],
+    info: (raw.info ?? []).map((i) => ({ name: i.name ?? "", value: i.value ?? "" })),
+  }
+}
+
+export function toManagedResource(raw: ApiResourceDiff): ManagedResource {
+  return {
+    group: raw.group || undefined,
+    kind: raw.kind || undefined,
+    namespace: raw.namespace || undefined,
+    name: raw.name || undefined,
+    liveState: raw.liveState,
+    targetState: raw.targetState,
+    normalizedLiveState: raw.normalizedLiveState,
+    predictedLiveState: raw.predictedLiveState,
+    diff: raw.diff,
+    hook: raw.hook ?? false,
+    modified: raw.modified ?? false,
+  }
+}
+
+export function toArgoEvent(raw: ApiEvent): ArgoEvent {
+  return {
+    type: raw.type || "Normal",
+    reason: raw.reason || "",
+    message: raw.message,
+    count: raw.count ?? 1,
+    firstTimestamp: raw.firstTimestamp,
+    lastTimestamp: raw.lastTimestamp,
+    involvedObject: {
+      kind: raw.involvedObject?.kind,
+      name: raw.involvedObject?.name,
+      namespace: raw.involvedObject?.namespace,
+    },
+  }
+}
+
+export function toLogEntry(raw: ApiLogEntry): LogEntry {
+  return {
+    content: raw.content ?? "",
+    timestamp: raw.timeStampStr || raw.timeStamp,
+    podName: raw.podName,
+    last: raw.last ?? false,
+  }
 }
