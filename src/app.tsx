@@ -1,0 +1,211 @@
+import { useTerminalDimensions } from "@opentui/react"
+import { type QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query"
+import { Component, type ReactNode, useEffect, useMemo, useState } from "react"
+import { describeError } from "./api/errors.ts"
+import { computeLayout } from "./components/layout/compute-layout.ts"
+import { Dashboard } from "./components/layout/dashboard.tsx"
+import { Footer } from "./components/layout/footer.tsx"
+import { Header } from "./components/layout/header.tsx"
+import { Line } from "./components/text/line.tsx"
+import { summarizeApplications } from "./domain/application.ts"
+import { connectionStatus, queryKeys, useApplicationsQuery, useVersionQuery } from "./hooks/queries.ts"
+import {
+  type AppServices,
+  ServicesProvider,
+  useActions,
+  useActiveContext,
+  useAppStore,
+  useServices,
+  useTheme,
+} from "./hooks/services.tsx"
+import { activeScopes, KeymapProvider, useKeyScope } from "./hooks/use-keymap.tsx"
+import { ApplicationDetailScreen } from "./screens/application-detail/application-detail-screen.tsx"
+import { ApplicationsScreen } from "./screens/applications/applications-screen.tsx"
+import { ContextSwitcher } from "./screens/contexts/context-switcher.tsx"
+import { HelpDialog } from "./screens/help/help-dialog.tsx"
+import { ThemePicker } from "./screens/settings/theme-picker.tsx"
+
+/** Keeps a render-time error in one screen from taking down the whole TUI. */
+class ScreenErrorBoundary extends Component<
+  { children: ReactNode; resetKey: string; width: number },
+  { error?: unknown }
+> {
+  override state: { error?: unknown } = {}
+
+  static getDerivedStateFromError(error: unknown) {
+    return { error }
+  }
+
+  override componentDidUpdate(prev: { resetKey: string }) {
+    if (prev.resetKey !== this.props.resetKey && this.state.error) this.setState({ error: undefined })
+  }
+
+  override render() {
+    if (this.state.error === undefined) return this.props.children
+    const { title, message } = describeError(this.state.error)
+    return (
+      <box flexDirection="column" paddingTop={1}>
+        <Line
+          segments={[{ text: `  ✖ ${title} while rendering this screen`, fg: "error", bold: true }]}
+          width={this.props.width}
+        />
+        <Line segments={[{ text: `    ${message}` }]} width={this.props.width} />
+        <Line
+          segments={[{ text: "    Press Esc to go back or Ctrl+C to exit.", fg: "muted" }]}
+          width={this.props.width}
+        />
+      </box>
+    )
+  }
+}
+
+/** Ticks every few seconds so relative times stay fresh without refetching. */
+function useNow(intervalMs = 5000): number {
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), intervalMs)
+    return () => clearInterval(timer)
+  }, [intervalMs])
+  return now
+}
+
+function ContextView({ contextName, width, height }: { contextName: string; width: number; height: number }) {
+  const services = useServices()
+  const context = useActiveContext()
+  const screen = useAppStore((s) => s.screen)
+  const showPreview = useAppStore((s) => s.showPreview)
+  const now = useNow()
+  const apps = useApplicationsQuery(contextName)
+  const version = useVersionQuery(contextName)
+  const layout = computeLayout({
+    width,
+    height,
+    showDashboard: services.config.ui.showDashboard,
+    showPreview: services.config.ui.showPreview && showPreview,
+  })
+  const connection = connectionStatus(apps, services.config.refresh.interval, now)
+  const summary = useMemo(() => (apps.data ? summarizeApplications(apps.data) : undefined), [apps.data])
+  const scope = useAppStore((s) => activeScopes(s)[0] ?? "list")
+
+  if (layout.tooSmall) {
+    return (
+      <Line
+        segments={[{ text: `Terminal too small (${width}x${height}); need at least 40x10`, fg: "warning" }]}
+        width={width}
+      />
+    )
+  }
+
+  return (
+    <box flexDirection="column" width={width} height={height}>
+      <Header
+        width={width}
+        compact={layout.compact}
+        context={context}
+        argoVersion={version.data?.version}
+        connection={connection}
+        demo={services.demo}
+      />
+      {layout.dashboardHeight > 0 ? (
+        <Dashboard width={width} compact={layout.compact} summary={summary} />
+      ) : null}
+      <ScreenErrorBoundary resetKey={`${contextName}:${screen.name}`} width={width}>
+        {screen.name === "application-detail" ? (
+          <ApplicationDetailScreen
+            key={`${contextName}/${screen.appKey}`}
+            layout={layout}
+            width={width}
+            contextName={contextName}
+            appName={screen.appName}
+            appNamespace={screen.appNamespace}
+            placeholder={apps.data?.find((a) => a.key === screen.appKey)}
+            now={now}
+          />
+        ) : (
+          <ApplicationsScreen
+            layout={layout}
+            width={width}
+            apps={apps.data}
+            connection={connection}
+            now={now}
+          />
+        )}
+      </ScreenErrorBoundary>
+      <Footer width={width} scope={scope} />
+    </box>
+  )
+}
+
+function Root() {
+  const { width, height } = useTerminalDimensions()
+  const { colors } = useTheme()
+  const services = useServices()
+  const actions = useActions()
+  const queryClient = useQueryClient()
+  const contextName = useAppStore((s) => s.contextName)
+  const overlay = useAppStore((s) => s.overlay)
+
+  useKeyScope("global", {
+    help: () => actions.setOverlay("help"),
+    contexts: () => actions.setOverlay("contexts"),
+    themes: () => actions.setOverlay("themes"),
+    reload: () => {
+      if (!contextName) return
+      void queryClient.invalidateQueries({ queryKey: queryKeys.context(contextName) })
+      actions.notify("Reloading…")
+    },
+  })
+  // Fallback so "back" works even if the detail screen failed to render.
+  useKeyScope("detail", { back: () => actions.back() })
+
+  useEffect(() => {
+    for (const warning of services.startupWarnings) actions.notify(warning, "warning")
+  }, [services.startupWarnings, actions])
+
+  return (
+    <box width={width} height={height} flexDirection="column" backgroundColor={colors.background}>
+      {contextName ? (
+        <ContextView key={contextName} contextName={contextName} width={width} height={height} />
+      ) : (
+        <NoContext width={width} />
+      )}
+      {overlay === "help" ? <HelpDialog screenWidth={width} screenHeight={height} /> : null}
+      {overlay === "contexts" ? <ContextSwitcher screenWidth={width} screenHeight={height} /> : null}
+      {overlay === "themes" ? <ThemePicker screenWidth={width} screenHeight={height} /> : null}
+    </box>
+  )
+}
+
+function NoContext({ width }: { width: number }) {
+  return (
+    <box flexDirection="column" padding={1}>
+      <Line
+        segments={[{ text: "No Argo CD context configured.", fg: "warning", bold: true }]}
+        width={width - 2}
+      />
+      <Line
+        segments={[
+          { text: "Create ~/.config/argolume/config.yaml (see docs/CONFIGURATION.md),", fg: "muted" },
+        ]}
+        width={width - 2}
+      />
+      <Line
+        segments={[{ text: "run with --server https://argocd.example.com, or try --demo.", fg: "muted" }]}
+        width={width - 2}
+      />
+      <Line segments={[{ text: "Press Ctrl+C to exit.", fg: "muted" }]} width={width - 2} />
+    </box>
+  )
+}
+
+export function App({ services, queryClient }: { services: AppServices; queryClient: QueryClient }) {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <ServicesProvider services={services}>
+        <KeymapProvider>
+          <Root />
+        </KeymapProvider>
+      </ServicesProvider>
+    </QueryClientProvider>
+  )
+}

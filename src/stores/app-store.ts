@@ -1,0 +1,118 @@
+import { createStore } from "zustand/vanilla"
+import { QUICK_FILTERS, type QuickFilterId, SORT_KEYS, type SortState } from "../domain/filter.ts"
+
+export type Screen =
+  | { name: "applications" }
+  | { name: "application-detail"; appKey: string; appName: string; appNamespace: string }
+
+export type Overlay = "help" | "contexts" | "themes" | null
+
+export interface Toast {
+  message: string
+  level: "info" | "success" | "warning" | "error"
+  id: number
+}
+
+export interface AppState {
+  contextName: string | undefined
+  themeId: string
+  /** Temporarily applied while browsing the theme picker. */
+  previewThemeId: string | undefined
+  screen: Screen
+  overlay: Overlay
+  /** True while a text input owns the keyboard. */
+  inputMode: boolean
+  filterDraft: string
+  filterQuery: string
+  quickFilter: QuickFilterId
+  sort: SortState
+  /** Selected application key in the list (stable across re-sorts and polling). */
+  cursorKey: string | undefined
+  showPreview: boolean
+  toast: Toast | undefined
+}
+
+export interface AppActions {
+  setContext(name: string): void
+  setTheme(id: string): void
+  setPreviewTheme(id: string | undefined): void
+  openDetail(app: { key: string; name: string; namespace: string }): void
+  back(): void
+  setOverlay(overlay: Overlay): void
+  startFilter(): void
+  setFilterDraft(text: string): void
+  commitFilter(): void
+  cancelFilter(): void
+  clearFilter(): void
+  cycleQuickFilter(): void
+  cycleSort(direction: 1 | -1): void
+  reverseSort(): void
+  setCursor(key: string | undefined): void
+  togglePreview(): void
+  notify(message: string, level?: Toast["level"]): void
+  dismissToast(id: number): void
+}
+
+export type AppStore = ReturnType<typeof createAppStore>
+
+let toastSeq = 0
+
+export function createAppStore(initial: Partial<AppState> = {}) {
+  return createStore<AppState & AppActions>()((set, get) => ({
+    contextName: undefined,
+    themeId: "tokyo-night",
+    previewThemeId: undefined,
+    screen: { name: "applications" },
+    overlay: null,
+    inputMode: false,
+    filterDraft: "",
+    filterQuery: "",
+    quickFilter: "all",
+    sort: { key: "name", descending: false },
+    cursorKey: undefined,
+    showPreview: true,
+    toast: undefined,
+    ...initial,
+
+    setContext: (name) => {
+      if (name === get().contextName) return
+      // Per-context navigation state must not leak into another instance.
+      set({ contextName: name, screen: { name: "applications" }, cursorKey: undefined, overlay: null })
+    },
+    setTheme: (id) => set({ themeId: id, previewThemeId: undefined }),
+    setPreviewTheme: (id) => set({ previewThemeId: id }),
+    openDetail: (app) =>
+      set({
+        screen: {
+          name: "application-detail",
+          appKey: app.key,
+          appName: app.name,
+          appNamespace: app.namespace,
+        },
+      }),
+    back: () => set({ screen: { name: "applications" } }),
+    setOverlay: (overlay) => set({ overlay, previewThemeId: undefined }),
+    startFilter: () => set((s) => ({ inputMode: true, filterDraft: s.filterQuery })),
+    setFilterDraft: (text) => set({ filterDraft: text }),
+    commitFilter: () => set((s) => ({ inputMode: false, filterQuery: s.filterDraft.trim() })),
+    cancelFilter: () => set({ inputMode: false, filterDraft: "", filterQuery: "" }),
+    clearFilter: () => set({ filterDraft: "", filterQuery: "", quickFilter: "all" }),
+    cycleQuickFilter: () =>
+      set((s) => {
+        const idx = QUICK_FILTERS.findIndex((q) => q.id === s.quickFilter)
+        const next = QUICK_FILTERS[(idx + 1) % QUICK_FILTERS.length] ?? QUICK_FILTERS[0]
+        return { quickFilter: next.id }
+      }),
+    cycleSort: (direction) =>
+      set((s) => {
+        const idx = SORT_KEYS.indexOf(s.sort.key)
+        const key = SORT_KEYS[(idx + direction + SORT_KEYS.length) % SORT_KEYS.length] ?? "name"
+        return { sort: { key, descending: false } }
+      }),
+    reverseSort: () => set((s) => ({ sort: { ...s.sort, descending: !s.sort.descending } })),
+    setCursor: (key) => set({ cursorKey: key }),
+    togglePreview: () => set((s) => ({ showPreview: !s.showPreview })),
+    notify: (message, level = "info") => set({ toast: { message, level, id: ++toastSeq } }),
+    dismissToast: (id) => set((s) => (s.toast?.id === id ? { toast: undefined } : {})),
+  }))
+}

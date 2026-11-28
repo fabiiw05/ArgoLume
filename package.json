@@ -1,0 +1,38 @@
+{
+  "name": "argolume",
+  "version": "0.1.0",
+  "description": "A modern terminal UI for Argo CD.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "argolume": "./src/index.tsx"
+  },
+  "scripts": {
+    "dev": "bun run src/index.tsx",
+    "demo": "bun run src/index.tsx --demo",
+    "test": "bun test",
+    "test:unit": "bun test tests/unit",
+    "test:integration": "bun test tests/integration",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "check": "bun run typecheck && bun run lint && bun test",
+    "build": "bun build --compile --minify src/index.tsx --outfile dist/argolume"
+  },
+  "dependencies": {
+    "@opentui/core": "^0.9.9",
+    "@opentui/react": "^0.9.9",
+    "@tanstack/react-query": "^5.108.4",
+    "react": "^19.3.1",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
+    "@types/bun": "^1.4.5",
+    "@types/react": "^19.3.3",
+    "typescript": "^7.0.2"
+  }
+}

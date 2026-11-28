@@ -1,0 +1,37 @@
+# Copy to ~/.config/argolume/config.yaml. Reference: docs/CONFIGURATION.md
+theme: tokyo-night
+currentContext: development
+
+refresh:
+  interval: 15s
+  strategy: polling
+
+operations:
+  maxConcurrency: 3
+  confirmSync: true
+  confirmPrune: true
+
+contexts:
+  - name: development
+    server: https://argocd-dev.example.com
+    tokenEnv: ARGOCD_DEV_TOKEN
+
+  - name: staging
+    server: https://argocd-stg.example.com
+    tokenEnv: ARGOCD_STG_TOKEN
+
+  - name: production
+    server: https://argocd.example.com
+    tokenEnv: ARGOCD_PROD_TOKEN
+    readOnly: true
+    production: true
+
+ui:
+  icons: true
+  ascii: false
+  showDashboard: true
+  showPreview: true
+  showNamespace: true
+
+logging:
+  level: info

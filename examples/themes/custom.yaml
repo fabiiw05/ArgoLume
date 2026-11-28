@@ -1,0 +1,10 @@
+# Copy to ~/.config/argolume/themes/. Reference: docs/CONFIGURATION.md#custom-themes
+id: custom
+name: Custom Night
+extends: tokyo-night
+appearance: dark
+colors:
+  primary: "#ff9e64"
+  borderFocused: "#ff9e64"
+  selected: "#33467c"
+  production: "#ff0055"

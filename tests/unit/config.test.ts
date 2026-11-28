@@ -1,0 +1,153 @@
+import { afterAll, describe, expect, test } from "bun:test"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { formatDuration, parseDuration } from "../../src/config/duration.ts"
+import { ConfigError } from "../../src/config/errors.ts"
+import { loadConfig, validateConfig } from "../../src/config/loader.ts"
+import { configDir, resolvePaths, stateDir } from "../../src/config/paths.ts"
+import { readState, writeState } from "../../src/config/state.ts"
+
+const dir = mkdtempSync(join(tmpdir(), "argolume-config-"))
+afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+function issuesOf(fn: () => unknown) {
+  try {
+    fn()
+  } catch (error) {
+    if (error instanceof ConfigError) return error.issues
+    throw error
+  }
+  throw new Error("expected ConfigError")
+}
+
+describe("durations", () => {
+  test("parses common formats", () => {
+    expect(parseDuration("15s")).toBe(15_000)
+    expect(parseDuration("500ms")).toBe(500)
+    expect(parseDuration("1m30s")).toBe(90_000)
+    expect(parseDuration("2h")).toBe(7_200_000)
+    expect(parseDuration(10)).toBe(10_000)
+    expect(parseDuration("fast")).toBeUndefined()
+    expect(parseDuration("10")).toBeUndefined()
+  })
+  test("formats", () => {
+    expect(formatDuration(30_000)).toBe("30s")
+    expect(formatDuration(90_000)).toBe("1m30s")
+    expect(formatDuration(120_000)).toBe("2m")
+  })
+})
+
+describe("config validation", () => {
+  test("applies defaults for an empty file", () => {
+    const config = validateConfig({}, "config.yaml")
+    expect(config.theme).toBe("tokyo-night")
+    expect(config.refresh.interval).toBe(15_000)
+    expect(config.operations.maxConcurrency).toBe(3)
+    expect(config.ui.icons).toBe(true)
+    expect(config.contexts).toEqual([])
+  })
+
+  test("accepts the documented example", () => {
+    const config = validateConfig(
+      {
+        theme: "dracula",
+        refresh: { interval: "30s", strategy: "polling" },
+        contexts: [
+          {
+            name: "production",
+            server: "https://argocd-prod.example.com",
+            tokenEnv: "ARGOCD_PROD_TOKEN",
+            readOnly: true,
+            production: true,
+          },
+        ],
+        ui: { icons: false },
+        logging: { level: "debug" },
+      },
+      "config.yaml",
+    )
+    expect(config.contexts[0]?.readOnly).toBe(true)
+    expect(config.contexts[0]?.insecure).toBe(false)
+    expect(config.contexts[0]?.timeout).toBe(15_000)
+    expect(config.refresh.interval).toBe(30_000)
+  })
+
+  test("rejects plaintext credentials with a fix hint", () => {
+    const issues = issuesOf(() =>
+      validateConfig(
+        { contexts: [{ name: "prod", server: "https://x", token: "secret-value" }] },
+        "config.yaml",
+      ),
+    )
+    expect(issues[0]?.path).toBe("contexts[0].token")
+    expect(issues[0]?.hint).toContain("tokenEnv")
+    expect(JSON.stringify(issues)).not.toContain("secret-value")
+  })
+
+  test("reports unknown keys, bad values and duplicates with paths", () => {
+    const issues = issuesOf(() =>
+      validateConfig(
+        {
+          refresh: { interval: "1s" },
+          colour: "red",
+          contexts: [
+            { name: "a", server: "https://a" },
+            { name: "a", server: "https://b", tokenEnv: "not valid" },
+          ],
+        },
+        "config.yaml",
+      ),
+    )
+    const paths = issues.map((i) => i.path)
+    expect(paths).toContain("refresh.interval")
+    expect(paths).toContain("")
+    expect(paths).toContain("contexts[1].tokenEnv")
+    expect(paths).toContain("contexts[1].name")
+  })
+
+  test("reports YAML syntax errors with a location", () => {
+    const file = join(dir, "broken.yaml")
+    writeFileSync(file, "theme: [unclosed\n")
+    const issues = issuesOf(() => loadConfig(file))
+    expect(issues[0]?.path).toMatch(/line \d+/)
+  })
+
+  test("formats errors for the terminal", () => {
+    const error = new ConfigError("/x/config.yaml", [{ path: "theme", message: "bad", hint: "fix it" }])
+    expect(error.format()).toContain("theme — bad")
+    expect(error.format()).toContain("fix it")
+  })
+
+  test("uses defaults when the file does not exist", () => {
+    const loaded = loadConfig(join(dir, "missing.yaml"))
+    expect(loaded.file).toBeUndefined()
+    expect(loaded.config.theme).toBe("tokyo-night")
+  })
+})
+
+describe("paths", () => {
+  test("follows XDG variables", () => {
+    expect(configDir({ XDG_CONFIG_HOME: "/xdg/config" })).toBe("/xdg/config/argolume")
+    expect(stateDir({ XDG_STATE_HOME: "/xdg/state" })).toBe("/xdg/state/argolume")
+    // Relative XDG paths are invalid per spec and ignored.
+    expect(configDir({ XDG_CONFIG_HOME: "relative" })).toEndWith("/.config/argolume")
+    const paths = resolvePaths({ ARGOLUME_CONFIG_DIR: "/c", ARGOLUME_STATE_DIR: "/s" })
+    expect(paths.config).toBe("/c/config.yaml")
+    expect(paths.keybindings).toBe("/c/keybindings.yaml")
+    expect(paths.themes).toBe("/c/themes")
+    expect(paths.state).toBe("/s/state.json")
+  })
+})
+
+describe("state", () => {
+  test("round-trips and tolerates corruption", () => {
+    const file = join(dir, "state", "state.json")
+    expect(readState(file)).toEqual({})
+    writeState(file, { lastContext: "prod" })
+    writeState(file, { theme: "nord" })
+    expect(readState(file)).toEqual({ lastContext: "prod", theme: "nord" })
+    writeFileSync(file, "{not json")
+    expect(readState(file)).toEqual({})
+  })
+})

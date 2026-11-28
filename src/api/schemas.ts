@@ -1,0 +1,134 @@
+import { z } from "zod"
+
+/**
+ * Lenient Zod schemas for the subset of the Argo CD REST API that ArgoLume
+ * consumes. Unknown fields are preserved (`looseObject`) so newer Argo CD
+ * versions do not break parsing, and every field is optional because the
+ * API omits empty values.
+ *
+ * Source of truth: argoproj/argo-cd `assets/swagger.json`.
+ */
+
+const str = z.string().optional()
+const bool = z.boolean().optional()
+
+export const objectMetaSchema = z.looseObject({
+  name: z.string(),
+  namespace: str,
+  uid: str,
+  resourceVersion: str,
+  creationTimestamp: str,
+  deletionTimestamp: str,
+  labels: z.record(z.string(), z.string()).optional(),
+  annotations: z.record(z.string(), z.string()).optional(),
+})
+
+export const applicationSourceSchema = z.looseObject({
+  repoURL: str,
+  path: str,
+  chart: str,
+  targetRevision: str,
+  ref: str,
+  name: str,
+  helm: z.looseObject({}).optional(),
+  kustomize: z.looseObject({}).optional(),
+  directory: z.looseObject({}).optional(),
+  plugin: z.looseObject({ name: str }).optional(),
+})
+
+export const applicationDestinationSchema = z.looseObject({
+  server: str,
+  name: str,
+  namespace: str,
+})
+
+export const syncPolicySchema = z.looseObject({
+  automated: z
+    .looseObject({
+      enabled: bool,
+      prune: bool,
+      selfHeal: bool,
+      allowEmpty: bool,
+    })
+    .optional(),
+  syncOptions: z.array(z.string()).optional(),
+})
+
+export const applicationSpecSchema = z.looseObject({
+  project: str,
+  source: applicationSourceSchema.optional(),
+  sources: z.array(applicationSourceSchema).optional(),
+  destination: applicationDestinationSchema.optional(),
+  syncPolicy: syncPolicySchema.optional(),
+})
+
+export const operationStateSchema = z.looseObject({
+  phase: str,
+  message: str,
+  startedAt: str,
+  finishedAt: str,
+  retryCount: z.union([z.number(), z.string()]).optional(),
+  operation: z
+    .looseObject({
+      initiatedBy: z.looseObject({ username: str, automated: bool }).optional(),
+    })
+    .optional(),
+  syncResult: z.looseObject({ revision: str, revisions: z.array(z.string()).optional() }).optional(),
+})
+
+export const revisionHistorySchema = z.looseObject({
+  id: z.union([z.number(), z.string()]).optional(),
+  revision: str,
+  revisions: z.array(z.string()).optional(),
+  deployedAt: str,
+  deployStartedAt: str,
+})
+
+export const applicationConditionSchema = z.looseObject({
+  type: str,
+  message: str,
+  lastTransitionTime: str,
+})
+
+export const applicationStatusSchema = z.looseObject({
+  health: z.looseObject({ status: str, message: str }).optional(),
+  sync: z.looseObject({ status: str, revision: str, revisions: z.array(z.string()).optional() }).optional(),
+  operationState: operationStateSchema.optional(),
+  history: z.array(revisionHistorySchema).optional(),
+  summary: z
+    .looseObject({ images: z.array(z.string()).optional(), externalURLs: z.array(z.string()).optional() })
+    .optional(),
+  conditions: z.array(applicationConditionSchema).optional(),
+  reconciledAt: str,
+  sourceType: str,
+  sourceTypes: z.array(z.string()).optional(),
+})
+
+export const applicationSchema = z.looseObject({
+  metadata: objectMetaSchema,
+  spec: applicationSpecSchema.optional(),
+  status: applicationStatusSchema.optional(),
+})
+
+export const applicationListSchema = z.looseObject({
+  items: z.array(applicationSchema).nullish(),
+  metadata: z.looseObject({ resourceVersion: str }).optional(),
+})
+
+export const versionSchema = z.looseObject({
+  Version: str,
+  BuildDate: str,
+  GitCommit: str,
+  Platform: str,
+})
+
+export const apiErrorBodySchema = z.looseObject({
+  error: str,
+  code: z.number().optional(),
+  message: str,
+})
+
+export type ApiApplication = z.infer<typeof applicationSchema>
+export type ApiApplicationSource = z.infer<typeof applicationSourceSchema>
+export type ApiApplicationList = z.infer<typeof applicationListSchema>
+export type ApiVersion = z.infer<typeof versionSchema>

@@ -1,0 +1,8 @@
+# Copy to ~/.config/argolume/keybindings.yaml. Reference: docs/KEYBINDINGS.md
+# Each entry replaces all default keys of that action.
+global:
+  reload: [ctrl+r, R]
+list:
+  togglePreview: v
+  sortNext: [">", s]
+  sortPrev: ["<", S]

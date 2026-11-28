@@ -1,0 +1,87 @@
+{
+  "metadata": { "resourceVersion": "12345" },
+  "items": [
+    {
+      "metadata": {
+        "name": "grafana",
+        "namespace": "argocd",
+        "creationTimestamp": "2026-01-10T08:00:00Z",
+        "labels": { "team": "sre" }
+      },
+      "spec": {
+        "project": "observability",
+        "source": {
+          "repoURL": "https://grafana.github.io/helm-charts",
+          "chart": "grafana",
+          "targetRevision": "8.5.0",
+          "helm": { "valueFiles": ["values.yaml"] }
+        },
+        "destination": { "server": "https://kubernetes.default.svc", "namespace": "grafana" },
+        "syncPolicy": {
+          "automated": { "prune": true, "selfHeal": true },
+          "syncOptions": ["CreateNamespace=true"]
+        }
+      },
+      "status": {
+        "health": { "status": "Healthy" },
+        "sync": { "status": "Synced", "revision": "8.5.0" },
+        "operationState": {
+          "phase": "Succeeded",
+          "message": "successfully synced (all tasks run)",
+          "startedAt": "2026-11-26T10:00:00Z",
+          "finishedAt": "2026-11-26T10:00:30Z",
+          "operation": { "initiatedBy": { "automated": true } }
+        },
+        "history": [{ "id": 3, "revision": "8.5.0", "deployedAt": "2026-11-26T10:00:30Z" }],
+        "summary": { "images": ["grafana/grafana:11.3.0"], "externalURLs": ["https://grafana.example.com"] },
+        "reconciledAt": "2026-11-27T08:59:00Z",
+        "sourceType": "Helm"
+      }
+    },
+    {
+      "metadata": { "name": "mimir", "namespace": "argocd", "creationTimestamp": "2025-05-01T00:00:00Z" },
+      "spec": {
+        "project": "observability",
+        "sources": [
+          {
+            "repoURL": "https://grafana.github.io/helm-charts",
+            "chart": "mimir-distributed",
+            "targetRevision": "5.5.0"
+          },
+          { "repoURL": "https://github.com/example/gitops.git", "targetRevision": "main", "ref": "values" }
+        ],
+        "destination": { "name": "prod-east-1", "namespace": "mimir" },
+        "syncPolicy": { "automated": { "enabled": false, "prune": true } }
+      },
+      "status": {
+        "health": { "status": "Healthy" },
+        "sync": { "status": "OutOfSync", "revisions": ["5.5.0", "0123456789abcdef0123456789abcdef01234567"] },
+        "sourceTypes": ["Helm", "Directory"]
+      }
+    },
+    {
+      "metadata": { "name": "tempo", "namespace": "team-a", "creationTimestamp": "2026-11-20T00:00:00Z" },
+      "spec": {
+        "project": "tracing",
+        "source": {
+          "repoURL": "https://github.com/example/gitops.git",
+          "path": "apps/tempo",
+          "targetRevision": "HEAD",
+          "kustomize": {}
+        },
+        "destination": { "server": "https://10.0.0.1:6443", "namespace": "tempo" }
+      },
+      "status": {
+        "health": { "status": "Degraded", "message": "Deployment does not have minimum availability" },
+        "sync": { "status": "Synced", "revision": "0123456789abcdef0123456789abcdef01234567" },
+        "operationState": { "phase": "Failed", "message": "one or more objects failed to apply" },
+        "conditions": [{ "type": "SyncError", "message": "admission webhook denied the request" }]
+      }
+    },
+    {
+      "metadata": { "name": "loki", "namespace": "argocd" },
+      "spec": { "project": "", "destination": {} },
+      "status": { "health": { "status": "SomethingNew" }, "sync": {} }
+    }
+  ]
+}

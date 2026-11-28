@@ -1,0 +1,122 @@
+import { type Query, QueryClient, useQuery } from "@tanstack/react-query"
+import type { ApplicationRef } from "../api/data-source.ts"
+import { ArgoApiError, isArgoApiError } from "../api/errors.ts"
+import type { Application, ArgoVersion } from "../domain/application.ts"
+import { useServices } from "./services.tsx"
+
+export const MAX_BACKOFF_MS = 5 * 60_000
+
+/**
+ * Query keys are always namespaced by context so data from different Argo CD
+ * instances can never be mixed up in the cache.
+ */
+export const queryKeys = {
+  context: (context: string) => ["ctx", context] as const,
+  version: (context: string) => ["ctx", context, "version"] as const,
+  applications: (context: string) => ["ctx", context, "applications"] as const,
+  application: (context: string, ref: ApplicationRef) =>
+    ["ctx", context, "application", ref.namespace ?? "", ref.name] as const,
+}
+
+export function createQueryClient(options: { retryDelayMs?: number } = {}): QueryClient {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        // No browser focus / online events in a terminal.
+        networkMode: "always",
+        refetchOnWindowFocus: false,
+        refetchOnReconnect: false,
+        // Polling handles recovery; one quick retry smooths over blips.
+        retry: (failureCount, error) => failureCount < 1 && (!isArgoApiError(error) || error.retryable),
+        retryDelay: options.retryDelayMs ?? 1_000,
+        gcTime: 10 * 60_000,
+      },
+    },
+  })
+}
+
+/** Polling interval with exponential backoff while the endpoint is failing. */
+export function pollInterval(baseMs: number, failureCount: number, error: unknown): number {
+  if (failureCount <= 0) return baseMs
+  // Auth / permission problems will not fix themselves quickly.
+  const floor = isArgoApiError(error) && !error.retryable ? 60_000 : baseMs
+  return Math.min(MAX_BACKOFF_MS, Math.max(floor, baseMs * 2 ** Math.min(failureCount, 10)))
+}
+
+function backoff<T>(baseMs: number) {
+  return (query: Query<T, Error, T, readonly unknown[]>) =>
+    pollInterval(baseMs, query.state.fetchFailureCount, query.state.error)
+}
+
+export function useVersionQuery(contextName: string) {
+  const { contexts } = useServices()
+  return useQuery<ArgoVersion, Error>({
+    queryKey: queryKeys.version(contextName),
+    queryFn: ({ signal }) => contexts.dataSource(contextName).getVersion(signal),
+    staleTime: 5 * 60_000,
+    refetchInterval: backoff<ArgoVersion>(5 * 60_000),
+  })
+}
+
+export function useApplicationsQuery(contextName: string) {
+  const { contexts, config } = useServices()
+  const info = contexts.get(contextName)
+  return useQuery<Application[], Error>({
+    queryKey: queryKeys.applications(contextName),
+    queryFn: ({ signal }) =>
+      contexts
+        .dataSource(contextName)
+        .listApplications({ appNamespace: info?.appNamespace, projects: info?.projects }, signal),
+    refetchInterval: backoff<Application[]>(config.refresh.interval),
+  })
+}
+
+export function useApplicationQuery(contextName: string, ref: ApplicationRef, placeholder?: Application) {
+  const { contexts, config } = useServices()
+  return useQuery<Application, Error>({
+    queryKey: queryKeys.application(contextName, ref),
+    queryFn: ({ signal }) => contexts.dataSource(contextName).getApplication(ref, signal),
+    placeholderData: placeholder,
+    refetchInterval: backoff<Application>(config.refresh.interval),
+  })
+}
+
+export type ConnectionState = "connecting" | "connected" | "reconnecting" | "error"
+
+export interface ConnectionStatus {
+  state: ConnectionState
+  /** Data is shown but is older than expected or the last refresh failed. */
+  stale: boolean
+  error?: Error
+  lastUpdatedAt?: number
+  nextRetryMs?: number
+}
+
+export function connectionStatus(
+  query: {
+    status: "pending" | "error" | "success"
+    error: Error | null
+    dataUpdatedAt: number
+    failureCount: number
+    isFetching: boolean
+    data?: unknown
+  },
+  baseIntervalMs: number,
+  now = Date.now(),
+): ConnectionStatus {
+  const lastUpdatedAt = query.dataUpdatedAt || undefined
+  const error = query.error ?? undefined
+  if (query.status === "pending" && !error) return { state: "connecting", stale: false }
+  if (error) {
+    const fatal = error instanceof ArgoApiError && !error.retryable
+    return {
+      state: fatal ? "error" : "reconnecting",
+      stale: query.data !== undefined,
+      error,
+      lastUpdatedAt,
+      nextRetryMs: pollInterval(baseIntervalMs, Math.max(1, query.failureCount), error),
+    }
+  }
+  const stale = lastUpdatedAt !== undefined && now - lastUpdatedAt > baseIntervalMs * 3
+  return { state: "connected", stale, lastUpdatedAt }
+}
