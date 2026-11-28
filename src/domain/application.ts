@@ -69,6 +69,24 @@ export interface RevisionHistoryEntry {
   sources: ApplicationSource[]
 }
 
+/**
+ * One entry of `Application.status.resources[]` — the only place Argo CD
+ * reports a per-resource sync status. Has no `uid`, so it cannot be matched
+ * against a `/resource-tree` node by `resourceKey`; see
+ * `mergeResourceStatuses` in `resource-tree.ts`.
+ */
+export interface ApplicationResourceStatus {
+  group?: string
+  version?: string
+  kind: string
+  namespace?: string
+  name: string
+  syncStatus: SyncStatus
+  health?: { status: HealthStatus; message?: string }
+  hook: boolean
+  requiresPruning: boolean
+}
+
 export interface Application {
   /** Unique key within a context: `<namespace>/<name>`. */
   key: string
@@ -88,6 +106,8 @@ export interface Application {
   syncOptions: string[]
   conditions: ApplicationCondition[]
   history: RevisionHistoryEntry[]
+  /** Per-resource sync status from `status.resources[]`; merge into a resource tree with `mergeResourceStatuses`. */
+  resources: ApplicationResourceStatus[]
   images: string[]
   externalURLs: string[]
   reconciledAt?: string

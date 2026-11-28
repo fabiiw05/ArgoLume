@@ -12,6 +12,8 @@ export type Overlay =
   | "contexts"
   | "themes"
   | { kind: "sync"; appKey: string; mode: SyncDialogMode }
+  | { kind: "palette" }
+  | { kind: "bulk" }
   | null
 
 export interface Toast {
@@ -42,6 +44,12 @@ export interface AppState {
   sort: SortState
   /** Selected application key in the list (stable across re-sorts and polling). */
   cursorKey: string | undefined
+  /**
+   * Multi-selected application keys for bulk operations, keyed the same
+   * stable way as `cursorKey`. Cleared on context switch and on leaving the
+   * list screen, since a bulk selection only makes sense there.
+   */
+  selection: ReadonlySet<string>
   showPreview: boolean
   toast: Toast | undefined
   /** Sync operations currently being polled to completion, keyed by application key. */
@@ -68,6 +76,13 @@ export interface AppActions {
   cycleSort(direction: 1 | -1): void
   reverseSort(): void
   setCursor(key: string | undefined): void
+  /** Toggles one application key in the selection. */
+  toggleSelection(key: string): void
+  /** Replaces the selection with exactly these keys (the caller supplies the universe, e.g. the currently filtered list). */
+  selectAll(keys: readonly string[]): void
+  /** Toggles membership of every given key (the caller supplies the universe to invert against). */
+  invertSelection(keys: readonly string[]): void
+  clearSelection(): void
   togglePreview(): void
   notify(message: string, level?: Toast["level"]): void
   dismissToast(id: number): void
@@ -90,6 +105,7 @@ export function createAppStore(initial: Partial<AppState> = {}) {
     quickFilter: "all",
     sort: { key: "name", descending: false },
     cursorKey: undefined,
+    selection: new Set<string>(),
     showPreview: true,
     toast: undefined,
     trackedOperations: {},
@@ -102,6 +118,7 @@ export function createAppStore(initial: Partial<AppState> = {}) {
         contextName: name,
         screen: { name: "applications" },
         cursorKey: undefined,
+        selection: new Set(),
         overlay: null,
         inputMode: false,
         trackedOperations: {},
@@ -117,8 +134,9 @@ export function createAppStore(initial: Partial<AppState> = {}) {
           appName: app.name,
           appNamespace: app.namespace,
         },
+        selection: new Set(),
       }),
-    back: () => set({ screen: { name: "applications" } }),
+    back: () => set({ screen: { name: "applications" }, selection: new Set() }),
     setOverlay: (overlay) => set({ overlay, previewThemeId: undefined }),
     setInputMode: (active) => set({ inputMode: active }),
     trackOperation: (op) => set((s) => ({ trackedOperations: { ...s.trackedOperations, [op.appKey]: op } })),
@@ -148,6 +166,24 @@ export function createAppStore(initial: Partial<AppState> = {}) {
       }),
     reverseSort: () => set((s) => ({ sort: { ...s.sort, descending: !s.sort.descending } })),
     setCursor: (key) => set({ cursorKey: key }),
+    toggleSelection: (key) =>
+      set((s) => {
+        const next = new Set(s.selection)
+        if (next.has(key)) next.delete(key)
+        else next.add(key)
+        return { selection: next }
+      }),
+    selectAll: (keys) => set({ selection: new Set(keys) }),
+    invertSelection: (keys) =>
+      set((s) => {
+        const next = new Set(s.selection)
+        for (const key of keys) {
+          if (next.has(key)) next.delete(key)
+          else next.add(key)
+        }
+        return { selection: next }
+      }),
+    clearSelection: () => set((s) => (s.selection.size === 0 ? {} : { selection: new Set() })),
     togglePreview: () => set((s) => ({ showPreview: !s.showPreview })),
     notify: (message, level = "info") => set({ toast: { message, level, id: ++toastSeq } }),
     dismissToast: (id) => set((s) => (s.toast?.id === id ? { toast: undefined } : {})),

@@ -33,8 +33,8 @@ Unknown keys are errors at every level.
 | `currentContext`            | string                           | unset         | Initial context when there is no flag or saved context                                                       |
 | `contexts`                  | list                             | `[]`          | Argo CD instances; see [Contexts](#contexts)                                                                 |
 | `refresh.interval`          | duration                         | `15s`         | Polling interval for applications; minimum `2s`                                                              |
-| `refresh.strategy`          | `polling`                        | `polling`     | Only polling is supported                                                                                    |
-| `operations.maxConcurrency` | integer, 1-20                    | `3`           | Validated; not used yet (Phase 1 has no operations)                                                          |
+| `refresh.strategy`          | `poll`, `watch`                  | `poll`        | `poll` uses `refresh.interval`; `watch` streams `/api/v1/stream/applications` instead                        |
+| `operations.maxConcurrency` | integer, 1-20                    | `3`           | How many applications a bulk sync/refresh acts on at once, so a large selection cannot flood Argo CD         |
 | `operations.confirmSync`    | boolean                          | `true`        | Validated; not used yet                                                                                      |
 | `operations.confirmPrune`   | boolean                          | `true`        | Validated; not used yet                                                                                      |
 | `ui.icons`                  | boolean                          | `true`        | Status glyphs; text labels are always shown                                                                  |

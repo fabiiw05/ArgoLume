@@ -21,10 +21,12 @@ export function connectionSegments(
   switch (connection.state) {
     case "connecting":
       return [{ text: `${icons.connecting} Connecting…`, fg: "info" }]
-    case "connected":
+    case "connected": {
+      const suffix = connection.watch === "fallback" ? " (polling fallback)" : ""
       return connection.stale
-        ? [{ text: `${icons.connected} Connected (stale)`, fg: "warning" }]
-        : [{ text: `${icons.connected} Connected`, fg: "success" }]
+        ? [{ text: `${icons.connected} Connected (stale)${suffix}`, fg: "warning" }]
+        : [{ text: `${icons.connected} Connected${suffix}`, fg: "success" }]
+    }
     case "reconnecting":
       return [{ text: `${icons.disconnected} Reconnecting`, fg: "warning" }]
     case "error":

@@ -130,6 +130,27 @@ export function startMockArgoCd(options: MockServerOptions) {
         })
         return new Response(stream, { status: 200, headers: { "content-type": "application/json" } })
       }
+      if (url.pathname === "/api/v1/stream/applications" && req.method === "GET") {
+        const ns = url.searchParams.get("appNamespace")
+        const projects = url.searchParams.getAll("projects")
+        const items = apps
+          .filter((a) => !ns || a.metadata.namespace === ns)
+          .filter((a) => projects.length === 0 || projects.includes(a.spec?.project ?? ""))
+          .slice(0, 2)
+        const stream = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            const encoder = new TextEncoder()
+            for (const [i, item] of items.entries()) {
+              controller.enqueue(
+                encoder.encode(`${JSON.stringify({ result: { type: "MODIFIED", application: item } })}\n`),
+              )
+              if (i < items.length - 1) await Bun.sleep(5)
+            }
+            controller.close()
+          },
+        })
+        return new Response(stream, { status: 200, headers: { "content-type": "application/json" } })
+      }
       if (isMutation) return Response.json({ message: "mutations not expected in tests" }, { status: 418 })
       return Response.json({ message: "not found" }, { status: 404 })
     },

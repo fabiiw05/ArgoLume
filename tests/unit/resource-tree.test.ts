@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test"
+import type { ApplicationResourceStatus } from "../../src/domain/application.ts"
 import type { ResourceNode } from "../../src/domain/resource.ts"
 import {
   buildResourceTree,
   countDescendants,
   flattenResourceTree,
+  mergeResourceStatuses,
   resourceKey,
   worstHealth,
 } from "../../src/domain/resource-tree.ts"
@@ -157,6 +159,90 @@ describe("flattenResourceTree", () => {
     expect(rows.map((r) => r.depth)).toEqual([0, 1, 2, 2])
     expect(rows.at(-2)?.lastSibling).toBe(false)
     expect(rows.at(-1)?.lastSibling).toBe(true)
+  })
+})
+
+function status(partial: Partial<ApplicationResourceStatus> & { kind: string; name: string }) {
+  return {
+    group: partial.group,
+    version: partial.version,
+    kind: partial.kind,
+    namespace: partial.namespace,
+    name: partial.name,
+    syncStatus: partial.syncStatus ?? "OutOfSync",
+    health: partial.health,
+    hook: partial.hook ?? false,
+    requiresPruning: partial.requiresPruning ?? false,
+  } satisfies ApplicationResourceStatus
+}
+
+describe("mergeResourceStatuses", () => {
+  test("fills in syncStatus and requiresPruning for a matching (group, kind, namespace, name)", () => {
+    const deploy = node({ kind: "Deployment", name: "api", group: "apps", namespace: "ns" })
+    const forest = buildResourceTree([deploy])
+    const merged = mergeResourceStatuses(forest, [
+      status({ kind: "Deployment", name: "api", group: "apps", namespace: "ns", requiresPruning: true }),
+    ])
+    expect(merged[0]?.node.syncStatus).toBe("OutOfSync")
+    expect(merged[0]?.node.requiresPruning).toBe(true)
+  })
+
+  test("leaves a node unannotated (default Unknown) when it has no matching status entry", () => {
+    const pod = node({ kind: "Pod", name: "api-1", namespace: "ns" })
+    const forest = buildResourceTree([pod])
+    const merged = mergeResourceStatuses(forest, [
+      status({ kind: "Deployment", name: "api", group: "apps", namespace: "ns" }),
+    ])
+    expect(merged[0]?.node.syncStatus).toBe("Unknown")
+    expect(merged[0]?.node.requiresPruning).toBeUndefined()
+  })
+
+  test("ignores a status entry that has no corresponding tree node", () => {
+    const pod = node({ kind: "Pod", name: "api-1", namespace: "ns" })
+    const forest = buildResourceTree([pod])
+    const merged = mergeResourceStatuses(forest, [
+      status({ kind: "Service", name: "ghost", namespace: "ns" }),
+    ])
+    expect(merged[0]?.node.syncStatus).toBe("Unknown")
+  })
+
+  test("matches a cluster-scoped resource with no namespace on either side", () => {
+    const clusterRole = node({ kind: "ClusterRole", name: "cr", namespace: "" })
+    const forest = buildResourceTree([clusterRole])
+    const merged = mergeResourceStatuses(forest, [
+      status({ kind: "ClusterRole", name: "cr", namespace: undefined, syncStatus: "Synced" }),
+    ])
+    expect(merged[0]?.node.syncStatus).toBe("Synced")
+  })
+
+  test("does not conflate the same kind/name in two different namespaces", () => {
+    const configA = node({ kind: "ConfigMap", name: "app-config", namespace: "a" })
+    const configB = node({ kind: "ConfigMap", name: "app-config", namespace: "b" })
+    const forest = buildResourceTree([configA, configB])
+    const merged = mergeResourceStatuses(forest, [
+      status({ kind: "ConfigMap", name: "app-config", namespace: "a", syncStatus: "OutOfSync" }),
+    ])
+    const byName = (ns: string) => merged.find((t) => t.node.namespace === ns)
+    expect(byName("a")?.node.syncStatus).toBe("OutOfSync")
+    expect(byName("b")?.node.syncStatus).toBe("Unknown")
+  })
+
+  test("recurses into children, leaving the forest shape unchanged", () => {
+    const deploy = node({ kind: "Deployment", name: "api", group: "apps", namespace: "ns", uid: "deploy-1" })
+    const rs = node({
+      kind: "ReplicaSet",
+      name: "api-abc",
+      namespace: "ns",
+      uid: "rs-1",
+      parentRefs: [{ kind: "Deployment", name: "api", namespace: "ns", uid: "deploy-1" }],
+    })
+    const forest = buildResourceTree([deploy, rs])
+    const merged = mergeResourceStatuses(forest, [
+      status({ kind: "Deployment", name: "api", group: "apps", namespace: "ns", syncStatus: "Synced" }),
+    ])
+    expect(merged[0]?.children).toHaveLength(1)
+    expect(merged[0]?.children[0]?.node.name).toBe("api-abc")
+    expect(merged[0]?.children[0]?.node.syncStatus).toBe("Unknown")
   })
 })
 

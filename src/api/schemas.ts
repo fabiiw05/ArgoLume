@@ -100,6 +100,19 @@ export const applicationConditionSchema = z.looseObject({
   lastTransitionTime: str,
 })
 
+/** One entry of `Application.status.resources[]` — per-resource sync status, absent from `/resource-tree`. */
+export const applicationResourceStatusSchema = z.looseObject({
+  group: str,
+  version: str,
+  kind: str,
+  namespace: str,
+  name: str,
+  status: str,
+  health: z.looseObject({ status: str, message: str }).optional(),
+  hook: bool,
+  requiresPruning: bool,
+})
+
 export const applicationStatusSchema = z.looseObject({
   health: z.looseObject({ status: str, message: str }).optional(),
   sync: z.looseObject({ status: str, revision: str, revisions: z.array(z.string()).optional() }).optional(),
@@ -109,6 +122,7 @@ export const applicationStatusSchema = z.looseObject({
     .looseObject({ images: z.array(z.string()).optional(), externalURLs: z.array(z.string()).optional() })
     .optional(),
   conditions: z.array(applicationConditionSchema).optional(),
+  resources: z.array(applicationResourceStatusSchema).optional(),
   reconciledAt: str,
   sourceType: str,
   sourceTypes: z.array(z.string()).optional(),
@@ -221,15 +235,27 @@ export const logEntrySchema = z.looseObject({
   last: bool,
 })
 
+/**
+ * `GET /api/v1/stream/applications` sends a k8s-style watch event per line:
+ * `type` is `ADDED` / `MODIFIED` / `DELETED` (occasionally `ERROR` / `BOOKMARK`),
+ * `application` is the full Application at that point.
+ */
+export const applicationWatchEventSchema = z.looseObject({
+  type: str,
+  application: applicationSchema.optional(),
+})
+
 export type ApiApplication = z.infer<typeof applicationSchema>
 export type ApiApplicationSource = z.infer<typeof applicationSourceSchema>
 export type ApiApplicationList = z.infer<typeof applicationListSchema>
 export type ApiVersion = z.infer<typeof versionSchema>
 export type ApiResourceRef = z.infer<typeof resourceRefSchema>
 export type ApiResourceNode = z.infer<typeof resourceNodeSchema>
+export type ApiApplicationResourceStatus = z.infer<typeof applicationResourceStatusSchema>
 export type ApiApplicationTree = z.infer<typeof applicationTreeSchema>
 export type ApiResourceDiff = z.infer<typeof resourceDiffSchema>
 export type ApiManagedResourcesResponse = z.infer<typeof managedResourcesResponseSchema>
 export type ApiEvent = z.infer<typeof eventSchema>
 export type ApiEventList = z.infer<typeof eventListSchema>
 export type ApiLogEntry = z.infer<typeof logEntrySchema>
+export type ApiApplicationWatchEvent = z.infer<typeof applicationWatchEventSchema>

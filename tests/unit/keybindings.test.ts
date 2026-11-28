@@ -7,7 +7,8 @@ import {
   normalizeKeySpec,
   parseKeySequence,
 } from "../../src/keybindings/keys.ts"
-import { buildKeymap, KeyResolver } from "../../src/keybindings/resolver.ts"
+import { ActionRegistry } from "../../src/keybindings/registry.ts"
+import { buildKeymap, detectKeymapConflicts, KeyResolver } from "../../src/keybindings/resolver.ts"
 
 const ev = (name: string, mods: Partial<{ ctrl: boolean; shift: boolean; meta: boolean }> = {}) => ({
   name,
@@ -107,6 +108,43 @@ describe("custom keybindings", () => {
       expect(paths).toEqual(["nope", "list.fly", "list.moveUp"])
     }
   })
+
+  test("marks overridden bindings as custom, defaults as not", () => {
+    const keymap = buildKeymap({ list: { moveDown: "n" } })
+    expect(keymap.list.find((b) => b.action === "moveDown")?.custom).toBe(true)
+    expect(keymap.list.find((b) => b.action === "moveUp")?.custom).toBe(false)
+    expect(keymap.global.find((b) => b.action === "help")?.custom).toBe(false)
+  })
+})
+
+describe("keybinding conflicts", () => {
+  test("the defaults are conflict-free", () => {
+    expect(detectKeymapConflicts(buildKeymap())).toEqual([])
+  })
+
+  test("two actions bound to the same key in a scope are reported", () => {
+    try {
+      buildKeymap({ list: { moveUp: "j" } })
+      throw new Error("expected error")
+    } catch (error) {
+      expect(error).toBeInstanceOf(ConfigError)
+      const issue = (error as ConfigError).issues[0]
+      expect(issue?.path).toBe("list.moveDown")
+      expect(issue?.message).toContain("list.moveUp")
+    }
+  })
+
+  test("an ambiguous sequence prefix (a lone key vs. a longer sequence) is reported", () => {
+    try {
+      buildKeymap({ list: { togglePreview: "g" } })
+      throw new Error("expected error")
+    } catch (error) {
+      expect(error).toBeInstanceOf(ConfigError)
+      const issue = (error as ConfigError).issues[0]
+      expect(issue?.path).toBe("list.togglePreview")
+      expect(issue?.message).toContain("list.top")
+    }
+  })
 })
 
 describe("activeScopes", () => {
@@ -122,5 +160,94 @@ describe("activeScopes", () => {
         screen: { name: "application-detail", appKey: "a/b", appName: "b", appNamespace: "a" },
       }),
     ).toEqual(["detail", "global"])
+  })
+
+  test("the command palette overlay gets its own scope, not the generic dialog one", () => {
+    const screen = { name: "applications" } as const
+    expect(activeScopes({ inputMode: false, overlay: { kind: "palette" }, screen })).toEqual(["palette"])
+    expect(activeScopes({ inputMode: false, overlay: { kind: "bulk" }, screen })).toEqual(["dialog"])
+    expect(
+      activeScopes({ inputMode: false, overlay: { kind: "sync", appKey: "a", mode: "sync" }, screen }),
+    ).toEqual(["dialog"])
+    // inputMode still wins over the palette overlay, e.g. a future typed-confirmation step inside it.
+    expect(activeScopes({ inputMode: true, overlay: { kind: "palette" }, screen })).toEqual(["input"])
+  })
+})
+
+describe("ActionRegistry", () => {
+  const keymap = buildKeymap()
+
+  test("resolve and getAvailableActions find the handler a keypress would run", () => {
+    const registry = new ActionRegistry()
+    let calls = 0
+    registry.register({ scope: "list", handlers: { current: { openBrowser: () => calls++ } } })
+
+    expect(registry.resolve("list", "openBrowser")).toBeDefined()
+    expect(registry.resolve("list", "sync")).toBeUndefined()
+
+    const available = registry.getAvailableActions(["list"], keymap)
+    const entry = available.find((a) => a.action === "openBrowser")
+    expect(entry).toBeDefined()
+    expect(entry?.available).toBe(true)
+    expect(entry?.disabledReason).toBeUndefined()
+    expect(entry?.keys).toEqual(["o"])
+
+    entry?.run()
+    expect(calls).toBe(1)
+  })
+
+  test("a disabled action is listed but run() is a no-op", () => {
+    const registry = new ActionRegistry()
+    let calls = 0
+    registry.register({
+      scope: "list",
+      handlers: { current: { sync: { run: () => calls++, disabledReason: "read-only" } } },
+    })
+
+    const entry = registry.getAvailableActions(["list"], keymap).find((a) => a.action === "sync")
+    expect(entry?.available).toBe(false)
+    expect(entry?.disabledReason).toBe("read-only")
+
+    entry?.run()
+    expect(calls).toBe(0)
+
+    // The literal keypress (resolve().run()) still executes, e.g. to show the explanatory toast.
+    const handler = registry.resolve("list", "sync")
+    expect(typeof handler).toBe("object")
+    if (handler && typeof handler !== "function") handler.run()
+    expect(calls).toBe(1)
+  })
+
+  test("the most recently registered handler for a scope/action wins, for both resolve and run()", () => {
+    const registry = new ActionRegistry()
+    const order: string[] = []
+    registry.register({ scope: "list", handlers: { current: { sync: () => order.push("a") } } })
+    const entry = registry.getAvailableActions(["list"], keymap).find((a) => a.action === "sync")
+    const unregisterB = registry.register({
+      scope: "list",
+      handlers: { current: { sync: () => order.push("b") } },
+    })
+
+    expect(registry.resolve("list", "sync")).toBeDefined()
+    entry?.run()
+    expect(order).toEqual(["b"])
+
+    unregisterB()
+    entry?.run()
+    expect(order).toEqual(["b", "a"])
+  })
+
+  test("invoking an entry after its registering component unmounted is a silent no-op, not a dead closure", () => {
+    const registry = new ActionRegistry()
+    let calls = 0
+    const unregister = registry.register({ scope: "list", handlers: { current: { sync: () => calls++ } } })
+
+    const entry = registry.getAvailableActions(["list"], keymap).find((a) => a.action === "sync")
+    expect(entry).toBeDefined()
+
+    unregister()
+    expect(() => entry?.run()).not.toThrow()
+    expect(calls).toBe(0)
+    expect(registry.resolve("list", "sync")).toBeUndefined()
   })
 })

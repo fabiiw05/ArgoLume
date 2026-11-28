@@ -3,9 +3,17 @@ import { describeError } from "../api/errors.ts"
 import type { Application, OperationPhase } from "../domain/application.ts"
 import type { RefreshMode, SyncRequest } from "../domain/resource.ts"
 import { useOperationQuery, useRefreshMutation, useSyncMutation } from "../hooks/queries.ts"
-import { useActions, useActiveContext, useAppStore } from "../hooks/services.tsx"
+import { useActions, useActiveContext, useAppStore, useServices } from "../hooks/services.tsx"
 import { redact } from "../utils/redact.ts"
+import { mapWithConcurrency } from "./concurrency.ts"
 import { canMutate } from "./guard.ts"
+
+/** One application's outcome from a bulk sync submission. */
+export interface BulkSyncResult {
+  app: Application
+  ok: boolean
+  error?: string
+}
 
 function isTerminalPhase(phase: OperationPhase | undefined): boolean {
   return phase === "Succeeded" || phase === "Failed" || phase === "Error"
@@ -31,11 +39,25 @@ export interface SyncCommands {
   confirmSync(app: Application, request: SyncRequest): void
   confirmHardRefresh(app: Application): void
   isTracking(appKey: string): boolean
+  /** Opens the bulk dialog, or explains why it can't (read-only context) and leaves it closed. */
+  requestBulkSync(): void
+  /**
+   * Submits a sync for every app, at most `config.operations.maxConcurrency`
+   * in flight. Never touches the overlay — the bulk dialog owns its own
+   * lifecycle and renders progress/summary itself. One application's
+   * failure never stops the others; the result array is in input order.
+   */
+  runBulkSync(
+    apps: readonly Application[],
+    request: SyncRequest,
+    onProgress?: (done: number, total: number) => void,
+  ): Promise<BulkSyncResult[]>
 }
 
 export function useSyncCommands(contextName: string): SyncCommands {
   const context = useActiveContext()
   const actions = useActions()
+  const { config } = useServices()
   const trackedOperations = useAppStore((s) => s.trackedOperations)
   const syncMutation = useSyncMutation(contextName)
   const refreshMutation = useRefreshMutation(contextName)
@@ -109,7 +131,44 @@ export function useSyncCommands(contextName: string): SyncCommands {
 
   const isTracking = useCallback((appKey: string) => appKey in trackedOperations, [trackedOperations])
 
-  return { requestSync, requestRefresh, confirmSync, confirmHardRefresh, isTracking }
+  const requestBulkSync = useCallback<SyncCommands["requestBulkSync"]>(() => {
+    if (!canMutate(context)) {
+      actions.notify(blockedMessage("Bulk sync"), "warning")
+      return
+    }
+    actions.setOverlay({ kind: "bulk" })
+  }, [context, actions, blockedMessage])
+
+  const runBulkSync = useCallback<SyncCommands["runBulkSync"]>(
+    async (apps, request, onProgress) => {
+      const results = await mapWithConcurrency(
+        apps,
+        config.operations.maxConcurrency,
+        async (app) => {
+          const ref = { name: app.name, namespace: app.namespace }
+          await syncMutation.mutateAsync({ ref, request })
+          actions.trackOperation({ appKey: app.key, ref, startedAt: Date.now() })
+        },
+        onProgress,
+      )
+      return results.map((r) => ({
+        app: r.item,
+        ok: r.status === "fulfilled",
+        error: r.status === "rejected" ? describeError(r.error).message : undefined,
+      }))
+    },
+    [config.operations.maxConcurrency, syncMutation, actions],
+  )
+
+  return {
+    requestSync,
+    requestRefresh,
+    confirmSync,
+    confirmHardRefresh,
+    isTracking,
+    requestBulkSync,
+    runBulkSync,
+  }
 }
 
 /** Polls one tracked application until its operation settles, then reports the outcome as a toast. */

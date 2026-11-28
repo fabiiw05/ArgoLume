@@ -7,6 +7,7 @@ import type { Application, ArgoVersion } from "../domain/application.ts"
 import type { ArgoEvent, ManagedResource, RefreshMode, SyncRequest } from "../domain/resource.ts"
 import type { ResourceTreeNode } from "../domain/resource-tree.ts"
 import { useServices } from "./services.tsx"
+import { useApplicationWatch, type WatchRecoveryDecision, type WatchStatus } from "./use-application-watch.ts"
 
 export const MAX_BACKOFF_MS = 5 * 60_000
 /** Floor for the fast poll used while a sync operation is in flight. */
@@ -71,6 +72,25 @@ function backoff<T>(baseMs: number) {
     pollInterval(baseMs, query.state.fetchFailureCount, query.state.error)
 }
 
+/** How many consecutive watch failures are tolerated before giving up on it for this mount. */
+const MAX_WATCH_RETRIES_BEFORE_FALLBACK = 3
+
+/**
+ * Reconnect/backoff/fallback policy for the applications watch, reusing
+ * `pollInterval`'s backoff. Non-retryable errors (auth/permission) and
+ * exhausted retries both resolve to `"fallback"`, so interval polling can
+ * take over instead of a watch stuck retrying in a tight loop.
+ */
+export function decideWatchRecovery(
+  consecutiveFailures: number,
+  error: unknown,
+  baseIntervalMs: number,
+): WatchRecoveryDecision {
+  const fatal = error instanceof ArgoApiError && !error.retryable
+  if (fatal || consecutiveFailures + 1 >= MAX_WATCH_RETRIES_BEFORE_FALLBACK) return { kind: "fallback" }
+  return { kind: "reconnect", delayMs: pollInterval(baseIntervalMs, consecutiveFailures + 1, error) }
+}
+
 export function useVersionQuery(contextName: string) {
   const { contexts } = useServices()
   return useQuery<ArgoVersion, Error>({
@@ -81,17 +101,33 @@ export function useVersionQuery(contextName: string) {
   })
 }
 
+/**
+ * With `refresh.strategy: "watch"`, `useApplicationWatch` drives updates
+ * through the cache directly and interval polling stands down, resuming
+ * only once the watch reports `"fallback"` (non-retryable error or
+ * exhausted retries) so the screen is never left silently stale. With the
+ * default `"poll"` strategy nothing changes. The returned query gains a
+ * `watch` field that `connectionStatus` reads to keep the header honest.
+ */
 export function useApplicationsQuery(contextName: string) {
   const { contexts, config } = useServices()
   const info = contexts.get(contextName)
-  return useQuery<Application[], Error>({
-    queryKey: queryKeys.applications(contextName),
-    queryFn: ({ signal }) =>
-      contexts
-        .dataSource(contextName)
-        .listApplications({ appNamespace: info?.appNamespace, projects: info?.projects }, signal),
-    refetchInterval: backoff<Application[]>(config.refresh.interval),
+  const listOptions = { appNamespace: info?.appNamespace, projects: info?.projects }
+  const watchEnabled = config.refresh.strategy === "watch"
+  const watch = useApplicationWatch(contextName, listOptions, {
+    enabled: watchEnabled,
+    listKey: queryKeys.applications(contextName),
+    applicationKey: (ref) => queryKeys.application(contextName, ref),
+    decide: (consecutiveFailures, error) =>
+      decideWatchRecovery(consecutiveFailures, error, config.refresh.interval),
   })
+  const pollingActive = !watchEnabled || watch.phase === "fallback"
+  const query = useQuery<Application[], Error>({
+    queryKey: queryKeys.applications(contextName),
+    queryFn: ({ signal }) => contexts.dataSource(contextName).listApplications(listOptions, signal),
+    refetchInterval: pollingActive ? backoff<Application[]>(config.refresh.interval) : false,
+  })
+  return Object.assign(query, { watch })
 }
 
 export function useApplicationQuery(contextName: string, ref: ApplicationRef, placeholder?: Application) {
@@ -211,6 +247,8 @@ export interface ConnectionStatus {
   error?: Error
   lastUpdatedAt?: number
   nextRetryMs?: number
+  /** Present only when `refresh.strategy` is "watch"; `"fallback"` means polling has taken over. */
+  watch?: WatchStatus["phase"]
 }
 
 export function connectionStatus(
@@ -221,13 +259,15 @@ export function connectionStatus(
     failureCount: number
     isFetching: boolean
     data?: unknown
+    watch?: WatchStatus
   },
   baseIntervalMs: number,
   now = Date.now(),
 ): ConnectionStatus {
+  const watch = query.watch?.phase
   const lastUpdatedAt = query.dataUpdatedAt || undefined
   const error = query.error ?? undefined
-  if (query.status === "pending" && !error) return { state: "connecting", stale: false }
+  if (query.status === "pending" && !error) return { state: "connecting", stale: false, watch }
   if (error) {
     const fatal = error instanceof ArgoApiError && !error.retryable
     return {
@@ -236,8 +276,11 @@ export function connectionStatus(
       error,
       lastUpdatedAt,
       nextRetryMs: pollInterval(baseIntervalMs, Math.max(1, query.failureCount), error),
+      watch,
     }
   }
+  // An actively streaming watch is current by construction: idle is not stale.
+  if (watch === "streaming") return { state: "connected", stale: false, lastUpdatedAt, watch }
   const stale = lastUpdatedAt !== undefined && now - lastUpdatedAt > baseIntervalMs * 3
-  return { state: "connected", stale, lastUpdatedAt }
+  return { state: "connected", stale, lastUpdatedAt, watch }
 }

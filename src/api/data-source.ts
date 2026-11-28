@@ -22,6 +22,20 @@ export interface ListApplicationsOptions {
   selector?: string
 }
 
+export interface WatchApplicationsOptions extends ListApplicationsOptions {
+  /** Resume a dropped watch from this `resourceVersion` instead of replaying everything. */
+  resourceVersion?: string
+}
+
+export type ApplicationWatchEventType = "ADDED" | "MODIFIED" | "DELETED" | "UNKNOWN"
+
+export interface ApplicationWatchEvent {
+  type: ApplicationWatchEventType
+  application: Application
+  /** `application.metadata.resourceVersion`, used to detect out-of-order delivery and to resume. */
+  resourceVersion?: string
+}
+
 /**
  * Read/write boundary between the application layer and an Argo CD instance.
  * Implemented by the HTTP client and by the in-memory demo backend.
@@ -43,4 +57,9 @@ export interface ArgoDataSource {
   getManagedResources(ref: ApplicationRef, signal?: AbortSignal): Promise<ManagedResource[]>
   getApplicationEvents(ref: ApplicationRef, signal?: AbortSignal): Promise<ArgoEvent[]>
   streamLogs(ref: ApplicationRef, query: LogQuery, signal?: AbortSignal): AsyncIterable<LogEntry>
+  /** `GET /api/v1/stream/applications` — never sends `refresh`; a read like any other. */
+  watchApplications(
+    options?: WatchApplicationsOptions,
+    signal?: AbortSignal,
+  ): AsyncIterable<ApplicationWatchEvent>
 }

@@ -43,6 +43,7 @@ describe("config validation", () => {
     const config = validateConfig({}, "config.yaml")
     expect(config.theme).toBe("tokyo-night")
     expect(config.refresh.interval).toBe(15_000)
+    expect(config.refresh.strategy).toBe("poll")
     expect(config.operations.maxConcurrency).toBe(3)
     expect(config.ui.icons).toBe(true)
     expect(config.contexts).toEqual([])
@@ -52,7 +53,7 @@ describe("config validation", () => {
     const config = validateConfig(
       {
         theme: "dracula",
-        refresh: { interval: "30s", strategy: "polling" },
+        refresh: { interval: "30s", strategy: "watch" },
         contexts: [
           {
             name: "production",
@@ -71,6 +72,19 @@ describe("config validation", () => {
     expect(config.contexts[0]?.insecure).toBe(false)
     expect(config.contexts[0]?.timeout).toBe(15_000)
     expect(config.refresh.interval).toBe(30_000)
+    expect(config.refresh.strategy).toBe("watch")
+  })
+
+  test("rejects an unknown refresh strategy and an out-of-range concurrency", () => {
+    const issues = issuesOf(() =>
+      validateConfig(
+        { refresh: { strategy: "longpoll" }, operations: { maxConcurrency: 50 } },
+        "config.yaml",
+      ),
+    )
+    const paths = issues.map((i) => i.path)
+    expect(paths).toContain("refresh.strategy")
+    expect(paths).toContain("operations.maxConcurrency")
   })
 
   test("rejects plaintext credentials with a fix hint", () => {
@@ -123,6 +137,13 @@ describe("config validation", () => {
     const loaded = loadConfig(join(dir, "missing.yaml"))
     expect(loaded.file).toBeUndefined()
     expect(loaded.config.theme).toBe("tokyo-night")
+  })
+
+  // The shipped example is what users copy, so it must stay valid as the schema evolves.
+  test("examples/config.yaml is valid", () => {
+    const loaded = loadConfig(join(import.meta.dir, "../../examples/config.yaml"))
+    expect(loaded.file).toBeDefined()
+    expect(loaded.config.contexts.length).toBeGreaterThan(0)
   })
 })
 

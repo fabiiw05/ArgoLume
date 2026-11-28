@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { ArgoApiError } from "../../src/api/errors.ts"
+import { mergeResourceStatuses } from "../../src/domain/resource-tree.ts"
 import { MockArgoDataSource } from "../../src/mock/mock-data-source.ts"
 
 function source(overrides: Partial<ConstructorParameters<typeof MockArgoDataSource>[0]> = {}) {
@@ -79,6 +80,31 @@ describe("MockArgoDataSource.getResourceTree", () => {
     const pods = deployment?.children[0]?.children ?? []
     expect(pods.length).toBeGreaterThanOrEqual(2)
     expect(pods.some((p) => p.node.health?.status === "Degraded")).toBe(true)
+  })
+})
+
+describe("MockArgoDataSource per-resource sync status", () => {
+  test("listApplications exposes a realistic mix: at least one OutOfSync resource and one requiring pruning", async () => {
+    const ds = source()
+    const apps = await ds.listApplications()
+    const allResources = apps.flatMap((a) => a.resources)
+    expect(allResources.some((r) => r.syncStatus === "OutOfSync")).toBe(true)
+    expect(allResources.some((r) => r.requiresPruning)).toBe(true)
+  })
+
+  test("merges deterministically with the resource tree for a single app", async () => {
+    const ds = source()
+    const apps = await ds.listApplications()
+    const ref = { name: apps[0]?.name ?? "", namespace: apps[0]?.namespace }
+    const app = await ds.getApplication(ref)
+    const tree = await ds.getResourceTree(ref)
+    const merged = mergeResourceStatuses(tree, app.resources)
+
+    const deployment = merged.find((t) => t.node.kind === "Deployment")
+    expect(deployment?.node.syncStatus).not.toBe("Unknown")
+
+    const pod = deployment?.children[0]?.children[0]
+    expect(pod?.node.syncStatus).toBe("Unknown")
   })
 })
 

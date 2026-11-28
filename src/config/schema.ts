@@ -48,11 +48,13 @@ export const configSchema = z.strictObject({
       interval: duration("15s").refine((ms) => ms >= MIN_REFRESH_MS, {
         message: `refresh.interval must be at least ${MIN_REFRESH_MS / 1000}s to avoid overloading Argo CD`,
       }),
-      strategy: z.enum(["polling"]).default("polling"),
+      /** `watch` (streaming `/api/v1/stream/applications`) is implemented in a later Phase 3 lane. */
+      strategy: z.enum(["poll", "watch"]).default("poll"),
     })
     .prefault({}),
   operations: z
     .strictObject({
+      /** Caps how many applications a bulk sync/refresh acts on at once, so a large selection cannot flood Argo CD with concurrent requests. */
       maxConcurrency: z.number().int().min(1).max(20).default(3),
       confirmSync: z.boolean().default(true),
       confirmPrune: z.boolean().default(true),

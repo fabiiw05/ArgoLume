@@ -10,12 +10,19 @@ import type {
 import type { ResourceTreeNode } from "../domain/resource-tree.ts"
 import { getApplication, listApplications } from "./applications.ts"
 import type { ArgoHttpClient } from "./client.ts"
-import type { ApplicationRef, ArgoDataSource, ListApplicationsOptions } from "./data-source.ts"
+import type {
+  ApplicationRef,
+  ApplicationWatchEvent,
+  ArgoDataSource,
+  ListApplicationsOptions,
+  WatchApplicationsOptions,
+} from "./data-source.ts"
 import { getApplicationEvents } from "./events.ts"
 import { streamLogs } from "./logs.ts"
 import { refreshApplication, syncApplication } from "./operations.ts"
 import { getManagedResources, getResourceTree } from "./resources.ts"
 import { getVersion } from "./version.ts"
+import { watchApplications } from "./watch.ts"
 
 export class HttpArgoDataSource implements ArgoDataSource {
   readonly kind = "http" as const
@@ -68,5 +75,12 @@ export class HttpArgoDataSource implements ArgoDataSource {
 
   streamLogs(ref: ApplicationRef, query: LogQuery, signal?: AbortSignal): AsyncIterable<LogEntry> {
     return streamLogs(this.client, ref, query, signal)
+  }
+
+  watchApplications(
+    options?: WatchApplicationsOptions,
+    signal?: AbortSignal,
+  ): AsyncIterable<ApplicationWatchEvent> {
+    return watchApplications(this.client, options, signal)
   }
 }

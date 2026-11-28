@@ -9,6 +9,8 @@ export interface Binding {
   specs: string[]
   sequences: string[][]
   description: string
+  /** True when this binding's keys were overridden by the user's keybindings.yaml rather than the defaults. */
+  custom: boolean
 }
 
 export type Keymap = Record<KeyScope, Binding[]>
@@ -64,14 +66,66 @@ export function buildKeymap(overrides: KeybindingOverrides = {}, file = "keybind
     keymap[scope] = Object.entries(defaults).map(([action, def]) => {
       const override = overrides?.[scope]?.[action]
       const specs = override === undefined ? [...def.keys] : Array.isArray(override) ? override : [override]
-      return { scope, action, specs, sequences: specs.map(parseKeySequence), description: def.description }
+      return {
+        scope,
+        action,
+        specs,
+        sequences: specs.map(parseKeySequence),
+        description: def.description,
+        custom: override !== undefined,
+      }
     })
   }
+
+  const conflicts = detectKeymapConflicts(keymap)
+  if (conflicts.length > 0) throw new ConfigError(file, conflicts)
+
   return keymap
 }
 
 function startsWith(seq: string[], prefix: string[]): boolean {
   return prefix.length <= seq.length && prefix.every((k, i) => seq[i] === k)
+}
+
+/**
+ * Finds, within each scope, two different actions bound to the same key
+ * sequence, or one action's sequence that is an ambiguous prefix of
+ * another's (e.g. `g` bound alone while `g g` is also bound) — the resolver
+ * cannot tell the two apart. Defaults are guaranteed conflict-free (see
+ * `keybindings.test.ts`); user overrides that create a conflict are
+ * reported like any other configuration error.
+ */
+export function detectKeymapConflicts(keymap: Keymap): ConfigIssue[] {
+  const issues: ConfigIssue[] = []
+  for (const scope of Object.keys(keymap) as KeyScope[]) {
+    const entries = keymap[scope].flatMap((binding) =>
+      binding.sequences.map((seq) => ({ action: binding.action, seq })),
+    )
+    for (let i = 0; i < entries.length; i++) {
+      for (let j = i + 1; j < entries.length; j++) {
+        const a = entries[i]
+        const b = entries[j]
+        if (!a || !b || a.action === b.action) continue
+        const aKey = a.seq.join(" ")
+        const bKey = b.seq.join(" ")
+        if (aKey === bKey) {
+          issues.push({
+            path: `${scope}.${a.action}`,
+            message: `Key "${aKey}" is also bound to "${scope}.${b.action}"`,
+          })
+        } else if (startsWith(a.seq, b.seq) || startsWith(b.seq, a.seq)) {
+          const [shorter, longer] = a.seq.length < b.seq.length ? [a, b] : [b, a]
+          issues.push({
+            path: `${scope}.${shorter.action}`,
+            message:
+              `Key "${shorter.seq.join(" ")}" is ambiguous with "${scope}.${longer.action}" ` +
+              `("${longer.seq.join(" ")}"): a binding cannot be a prefix of another sequence in the same scope`,
+          })
+        }
+      }
+    }
+  }
+  return issues
 }
 
 /**

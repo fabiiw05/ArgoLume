@@ -1,4 +1,10 @@
-import type { ApiApplication, ApiEvent, ApiResourceDiff, ApiResourceNode } from "../api/schemas.ts"
+import type {
+  ApiApplication,
+  ApiApplicationResourceStatus,
+  ApiEvent,
+  ApiResourceDiff,
+  ApiResourceNode,
+} from "../api/schemas.ts"
 
 /** Deterministic PRNG (mulberry32) so demo data and tests are reproducible. */
 export function createRng(seed: number): () => number {
@@ -168,6 +174,36 @@ export function generateApplications(options: GenerateOptions): ApiApplication[]
             ]
           : []
 
+    // Matches the fixed Deployment/Service/Ingress/ConfigMap/Secret names
+    // `generateResourceTree` produces for this app, so the two merge cleanly
+    // in the Resources tab. Index-based (not `rng()`), so it never shifts
+    // the rest of this deterministic sequence; `i === 0` guarantees at
+    // least one OutOfSync and one pruning-required resource regardless of
+    // `count`.
+    const configMapOutOfSync = i === 0 || i % 3 === 0
+    const configMapRequiresPruning = i === 0 || i % 4 === 0
+    const resourceStatuses: ApiApplicationResourceStatus[] = [
+      { group: "apps", version: "v1", kind: "Deployment", namespace: c.namespace, name, status: sync },
+      { version: "v1", kind: "Service", namespace: c.namespace, name, status: "Synced" },
+      {
+        group: "networking.k8s.io",
+        version: "v1",
+        kind: "Ingress",
+        namespace: c.namespace,
+        name,
+        status: outOfSync ? "OutOfSync" : "Synced",
+      },
+      {
+        version: "v1",
+        kind: "ConfigMap",
+        namespace: c.namespace,
+        name: `${name}-config`,
+        status: configMapOutOfSync ? "OutOfSync" : "Synced",
+        requiresPruning: configMapRequiresPruning,
+      },
+      { version: "v1", kind: "Secret", namespace: c.namespace, name: `${name}-secret`, status: "Synced" },
+    ]
+
     apps.push({
       metadata: {
         name,
@@ -206,6 +242,7 @@ export function generateApplications(options: GenerateOptions): ApiApplication[]
             : {}),
         },
         conditions,
+        resources: resourceStatuses,
         reconciledAt: new Date(now - Math.floor(rng() * 180_000)).toISOString(),
         sourceType:
           c.kind === "helm"

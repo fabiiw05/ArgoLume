@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
+import { canMutate } from "../../commands/guard.ts"
 import { applicationWebUrl } from "../../commands/open-browser.ts"
 import type { SyncCommands } from "../../commands/sync.tsx"
 import type { Layout } from "../../components/layout/compute-layout.ts"
@@ -47,6 +48,7 @@ export function ApplicationsScreen({ layout, width, apps, connection, now, syncC
   const quickFilter = useAppStore((s) => s.quickFilter)
   const sort = useAppStore((s) => s.sort)
   const cursorKey = useAppStore((s) => s.cursorKey)
+  const selection = useAppStore((s) => s.selection)
   const showPreview = useAppStore((s) => s.showPreview)
 
   // Live, debounced filtering while typing.
@@ -65,6 +67,12 @@ export function ApplicationsScreen({ layout, width, apps, connection, now, syncC
     () => visibleApplications(apps ?? [], quick.query, liveQuery, sort),
     [apps, quick.query, liveQuery, sort],
   )
+  // Stable identity so unaffected rows keep their memoized render across
+  // cursor/selection-only re-renders.
+  const columns = useMemo(
+    () => applicationColumns({ showNamespace: services.config.ui.showNamespace }),
+    [services.config.ui.showNamespace],
+  )
 
   const lastIndex = useRef(0)
   const found = cursorKey ? list.findIndex((a) => a.key === cursorKey) : -1
@@ -82,6 +90,10 @@ export function ApplicationsScreen({ layout, width, apps, connection, now, syncC
     const target = list[Math.max(0, Math.min(list.length - 1, index))]
     if (target) actions.setCursor(target.key)
   }
+
+  const syncDisabledReason = canMutate(context)
+    ? undefined
+    : `context "${context?.name ?? "current"}" is read-only`
 
   useKeyScope("list", {
     moveDown: () => moveTo(cursor + 1),
@@ -112,10 +124,27 @@ export function ApplicationsScreen({ layout, width, apps, connection, now, syncC
       )
     },
     quit: () => services.exit(),
-    sync: () => selected && syncCommands.requestSync(selected),
-    syncOptions: () => selected && syncCommands.requestSync(selected, { withOptions: true }),
+    sync: {
+      run: () =>
+        selection.size > 0 ? syncCommands.requestBulkSync() : selected && syncCommands.requestSync(selected),
+      disabledReason: syncDisabledReason,
+    },
+    syncOptions: {
+      run: () =>
+        selection.size > 0
+          ? syncCommands.requestBulkSync()
+          : selected && syncCommands.requestSync(selected, { withOptions: true }),
+      disabledReason: syncDisabledReason,
+    },
     refresh: () => selected && syncCommands.requestRefresh(selected, "normal"),
     hardRefresh: () => selected && syncCommands.requestRefresh(selected, "hard"),
+    toggleSelect: () => {
+      if (!selected) return
+      actions.toggleSelection(selected.key)
+      moveTo(cursor + 1)
+    },
+    selectAll: () => actions.selectAll(list.map((a) => a.key)),
+    clearSelection: () => actions.clearSelection(),
   })
   useKeyScope("input", {
     submit: () => actions.commitFilter(),
@@ -159,18 +188,21 @@ export function ApplicationsScreen({ layout, width, apps, connection, now, syncC
     return (
       <ApplicationTable
         apps={list}
-        columns={applicationColumns({ showNamespace: services.config.ui.showNamespace })}
+        columns={columns}
         width={innerWidth}
         rows={rows}
         offset={offsetRef.current}
         cursor={cursor}
         sort={sort}
         now={now}
+        selection={selection}
       />
     )
   })()
 
-  const title = `Applications ${list.length}${list.length !== total ? `/${total}` : ""}`
+  const title = `Applications ${list.length}${list.length !== total ? `/${total}` : ""}${
+    selection.size > 0 ? ` (${selection.size} selected)` : ""
+  }`
   const position = list.length > 0 ? `${cursor + 1}/${list.length}` : ""
 
   return (

@@ -100,6 +100,7 @@ export function resourceRowSegments(
   if (hidden) segments.push({ text: `  (+${hidden})`, fg: "muted" })
   segments.push({ text: "  " }, healthSeg)
   if (syncSeg) segments.push({ text: "  " }, syncSeg)
+  if (row.node.requiresPruning) segments.push({ text: "  needs pruning", fg: "warning" })
   return segments
 }
 

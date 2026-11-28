@@ -21,6 +21,7 @@ function node(partial: Partial<ResourceNode> & { kind: string; name: string }): 
     parentRefs: partial.parentRefs ?? [],
     health: partial.health,
     syncStatus: partial.syncStatus ?? "Unknown",
+    requiresPruning: partial.requiresPruning,
     createdAt: partial.createdAt,
     images: partial.images ?? [],
     info: partial.info ?? [],
@@ -195,6 +196,27 @@ describe("resourceTreeLines", () => {
         ?.map((s) => s.text)
         .join("")
       expect(text).toContain("Synced")
+    })
+
+    test("flags a resource that requires pruning as text, not color alone", () => {
+      const pruned = node({
+        kind: "ConfigMap",
+        name: "stale-config",
+        uid: "pruned-1",
+        syncStatus: "OutOfSync",
+        requiresPruning: true,
+      })
+      const rows = flattenResourceTree(buildResourceTree([pruned]), new Set())
+      const text = resourceTreeLines(rows, UNICODE_ICONS)[0]
+        ?.map((s) => s.text)
+        .join("")
+      expect(text).toContain("needs pruning")
+    })
+
+    test("omits the pruning flag when requiresPruning is false", () => {
+      const rows = flattenResourceTree(forest, new Set([resourceKey(deploy), resourceKey(rs)]))
+      const lines = resourceTreeLines(rows, UNICODE_ICONS)
+      for (const line of lines) expect(line.map((s) => s.text).join("")).not.toContain("needs pruning")
     })
   })
 

@@ -1,4 +1,4 @@
-import type { HealthStatus } from "./application.ts"
+import type { ApplicationResourceStatus, HealthStatus } from "./application.ts"
 import type { ResourceNode, ResourceRef } from "./resource.ts"
 
 /**
@@ -142,4 +142,35 @@ export function worstHealth(tree: ResourceTreeNode): HealthStatus {
     if (HEALTH_SEVERITY[childWorst] > HEALTH_SEVERITY[worst]) worst = childWorst
   }
   return worst
+}
+
+/** Identity shared by a resource-tree node and a `status.resources[]` entry — no `uid` on either side here. */
+function statusKey(ref: { group?: string; kind: string; namespace?: string; name: string }): string {
+  return `${ref.group ?? ""}/${ref.kind}/${ref.namespace ?? ""}/${ref.name}`
+}
+
+/**
+ * Merges per-resource sync status from `Application.status.resources[]`
+ * into a resource tree already built from `/resource-tree`, matched by
+ * `(group, kind, namespace, name)` since status entries carry no `uid`.
+ * Nodes with no match (pods, replicasets — children rather than managed
+ * resources) are returned unchanged, keeping their default "Unknown"
+ * `syncStatus` (which the Resources tab renders as no sync column), instead
+ * of being annotated with a status Argo CD never reported for them.
+ */
+export function mergeResourceStatuses(
+  roots: readonly ResourceTreeNode[],
+  statuses: readonly ApplicationResourceStatus[],
+): ResourceTreeNode[] {
+  const byKey = new Map<string, ApplicationResourceStatus>()
+  for (const status of statuses) byKey.set(statusKey(status), status)
+
+  function visit(tree: ResourceTreeNode): ResourceTreeNode {
+    const status = byKey.get(statusKey(tree.node))
+    const node = status
+      ? { ...tree.node, syncStatus: status.syncStatus, requiresPruning: status.requiresPruning }
+      : tree.node
+    return { node, children: tree.children.map(visit) }
+  }
+  return roots.map(visit)
 }

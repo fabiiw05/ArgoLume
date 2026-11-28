@@ -21,15 +21,18 @@ export interface ResourceInfoItem {
 }
 
 /**
- * A node from `GET /resource-tree`. The real API does not carry a per-node
- * sync status (that only exists on `Application.status.resources[]`, which
- * Pass 1 does not map into the domain model), so `syncStatus` is always
- * "Unknown" here.
+ * A node from `GET /resource-tree`. The endpoint itself carries no per-node
+ * sync status — that only exists on `Application.status.resources[]` — so
+ * `syncStatus` defaults to "Unknown" (rendered as no sync column at all)
+ * until `mergeResourceStatuses` (in `resource-tree.ts`) fills it in for the
+ * resources Argo CD actually tracks sync for. Resources it does not track
+ * (pods, replicasets) stay "Unknown" rather than being annotated.
  */
 export interface ResourceNode extends ResourceRef {
   parentRefs: ResourceRef[]
   health?: { status: HealthStatus; message?: string }
   syncStatus: SyncStatus
+  requiresPruning?: boolean
   createdAt?: string
   images: string[]
   info: ResourceInfoItem[]

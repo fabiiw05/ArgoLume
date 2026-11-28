@@ -1,5 +1,6 @@
 import {
   type Application,
+  type ApplicationResourceStatus,
   type ApplicationSource,
   type ArgoVersion,
   normalizeHealth,
@@ -8,9 +9,13 @@ import {
   type SourceType,
 } from "../domain/application.ts"
 import type { ArgoEvent, LogEntry, ManagedResource, ResourceNode } from "../domain/resource.ts"
+import type { ApplicationWatchEvent, ApplicationWatchEventType } from "./data-source.ts"
+import { ArgoApiError } from "./errors.ts"
 import type {
   ApiApplication,
+  ApiApplicationResourceStatus,
   ApiApplicationSource,
+  ApiApplicationWatchEvent,
   ApiEvent,
   ApiLogEntry,
   ApiResourceDiff,
@@ -18,6 +23,14 @@ import type {
   ApiResourceRef,
   ApiVersion,
 } from "./schemas.ts"
+
+const WATCH_EVENT_TYPES = new Set<ApplicationWatchEventType>(["ADDED", "MODIFIED", "DELETED"])
+
+function watchEventType(value: string | undefined): ApplicationWatchEventType {
+  return WATCH_EVENT_TYPES.has(value as ApplicationWatchEventType)
+    ? (value as ApplicationWatchEventType)
+    : "UNKNOWN"
+}
 
 function sourceType(source: ApiApplicationSource, reported?: string): SourceType {
   if (source.helm || source.chart) return "Helm"
@@ -123,10 +136,27 @@ export function toApplication(raw: ApiApplication): Application {
       lastTransitionTime: c.lastTransitionTime,
     })),
     history,
+    resources: (status.resources ?? []).map(toApplicationResourceStatus),
     images: status.summary?.images ?? [],
     externalURLs: status.summary?.externalURLs ?? [],
     reconciledAt: status.reconciledAt,
     lastSyncedAt: (phase === "Succeeded" ? op?.finishedAt : undefined) ?? lastHistory?.deployedAt,
+  }
+}
+
+function toApplicationResourceStatus(raw: ApiApplicationResourceStatus): ApplicationResourceStatus {
+  return {
+    group: raw.group || undefined,
+    version: raw.version || undefined,
+    kind: raw.kind || "Unknown",
+    namespace: raw.namespace || undefined,
+    name: raw.name ?? "",
+    syncStatus: normalizeSync(raw.status),
+    health: raw.health?.status
+      ? { status: normalizeHealth(raw.health.status), message: raw.health.message }
+      : undefined,
+    hook: raw.hook ?? false,
+    requiresPruning: raw.requiresPruning ?? false,
   }
 }
 
@@ -147,8 +177,9 @@ function mapResourceRef(raw: ApiResourceRef): ResourceNode["parentRefs"][number]
 
 /**
  * The resource-tree endpoint carries health but never sync status — that
- * only exists on `Application.status.resources[]`, which this pass does not
- * map. `syncStatus` is therefore always "Unknown" here.
+ * only exists on `Application.status.resources[]` (mapped by
+ * `toApplicationResourceStatus`), so `syncStatus` defaults to "Unknown"
+ * here; merge the two with `mergeResourceStatuses` in `resource-tree.ts`.
  */
 export function toResourceNode(raw: ApiResourceNode): ResourceNode {
   return {
@@ -207,5 +238,15 @@ export function toLogEntry(raw: ApiLogEntry): LogEntry {
     timestamp: raw.timeStampStr || raw.timeStamp,
     podName: raw.podName,
     last: raw.last ?? false,
+  }
+}
+
+/** Throws (via Zod) upstream if `application` is missing; a watch event without one is malformed. */
+export function toApplicationWatchEvent(raw: ApiApplicationWatchEvent): ApplicationWatchEvent {
+  if (!raw.application) throw new ArgoApiError("invalid-response", "watch event missing application")
+  return {
+    type: watchEventType(raw.type),
+    application: toApplication(raw.application),
+    resourceVersion: raw.application.metadata.resourceVersion,
   }
 }

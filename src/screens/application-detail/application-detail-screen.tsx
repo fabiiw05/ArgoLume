@@ -7,7 +7,12 @@ import { errorLines, MessageBlock, staleLine } from "../../components/status/mes
 import { scrollWindow } from "../../components/table/columns.ts"
 import { Line, type Segments } from "../../components/text/line.tsx"
 import type { Application } from "../../domain/application.ts"
-import { type FlatResourceRow, flattenResourceTree, resourceKey } from "../../domain/resource-tree.ts"
+import {
+  type FlatResourceRow,
+  flattenResourceTree,
+  mergeResourceStatuses,
+  resourceKey,
+} from "../../domain/resource-tree.ts"
 import {
   useApplicationEventsQuery,
   useApplicationQuery,
@@ -84,7 +89,13 @@ export function ApplicationDetailScreen({
   const eventsQuery = useApplicationEventsQuery(contextName, ref, { enabled: activeTab === "events" })
   const logStream = useLogStream(contextName, ref, {}, { enabled: activeTab === "logs" && logsFollow })
 
-  const resourceTreeData = resourceTree.data
+  // Per-resource sync status only exists on `Application.status.resources[]`;
+  // merge it into the tree built from `/resource-tree`, which has none.
+  const resourceTreeData = useMemo(
+    () =>
+      resourceTree.data && app ? mergeResourceStatuses(resourceTree.data, app.resources) : resourceTree.data,
+    [resourceTree.data, app],
+  )
 
   useEffect(() => {
     if (resourceTreeData && expanded === undefined) setExpanded(defaultExpanded(resourceTreeData))

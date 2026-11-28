@@ -96,7 +96,9 @@ function matchTerm(app: Application, term: FilterTerm): boolean {
 
 export function filterApplications(apps: readonly Application[], query: string): Application[] {
   const terms = parseQuery(query)
-  if (terms.length === 0) return [...apps]
+  // No active filter: skip the copy. Callers only read this array or pass
+  // it on to another filter/sort step, which copies before mutating.
+  if (terms.length === 0) return apps as Application[]
   return apps.filter((app) => terms.every((t) => matchTerm(app, t) !== t.negate))
 }
 

@@ -1,4 +1,10 @@
-import type { ApplicationRef, ArgoDataSource, ListApplicationsOptions } from "../api/data-source.ts"
+import type {
+  ApplicationRef,
+  ApplicationWatchEvent,
+  ArgoDataSource,
+  ListApplicationsOptions,
+  WatchApplicationsOptions,
+} from "../api/data-source.ts"
 import { ArgoApiError } from "../api/errors.ts"
 import { toApplication, toArgoEvent, toManagedResource, toResourceNode } from "../api/mappers.ts"
 import type { ApiApplication } from "../api/schemas.ts"
@@ -292,5 +298,51 @@ export class MockArgoDataSource implements ArgoDataSource {
         last: i === lines.length - 1,
       }
     }
+  }
+
+  /**
+   * Deterministic demo watch: a Progressing app settles to Healthy, then a
+   * Synced app drifts OutOfSync. Mutates the same backing records consumed
+   * by `listApplications`/`getApplication`, so the two stay consistent.
+   * Then idles, resolving only on abort, so callers stop promptly.
+   */
+  async *watchApplications(
+    options: WatchApplicationsOptions = {},
+    signal?: AbortSignal,
+  ): AsyncIterable<ApplicationWatchEvent> {
+    await this.simulate(signal)
+    const visible = (a: ApiApplication) =>
+      (!options.appNamespace || a.metadata.namespace === options.appNamespace) &&
+      (!options.projects?.length || options.projects.includes(a.spec?.project ?? ""))
+    const progressing = this.apps.find((a) => visible(a) && a.status?.health?.status === "Progressing")
+    const drifting = this.apps.find(
+      (a) => visible(a) && a !== progressing && a.status?.sync?.status === "Synced",
+    )
+    const steps = [progressing, drifting].filter((a): a is ApiApplication => a !== undefined)
+
+    for (const app of steps) {
+      await delay(this.latencyMs > 0 ? 300 : 1, signal)
+      if (signal?.aborted) return
+      app.status ??= {}
+      if (app === progressing) {
+        app.status.health = { status: "Healthy" }
+        if (app.status.operationState?.phase === "Running") {
+          app.status.operationState.phase = "Succeeded"
+          app.status.operationState.finishedAt = new Date().toISOString()
+        }
+      } else {
+        app.status.sync = { ...app.status.sync, status: "OutOfSync" }
+      }
+      app.status.reconciledAt = new Date().toISOString()
+      yield { type: "MODIFIED", application: toApplication(structuredClone(app)) }
+    }
+
+    await new Promise<void>((resolve) => {
+      if (signal?.aborted) {
+        resolve()
+        return
+      }
+      signal?.addEventListener("abort", () => resolve(), { once: true })
+    })
   }
 }

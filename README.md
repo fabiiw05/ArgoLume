@@ -4,8 +4,9 @@ A terminal UI for [Argo CD](https://argo-cd.readthedocs.io/), built with Bun, Ty
 Browse applications across several Argo CD instances from the keyboard, with explicit context,
 production and read-only indicators.
 
-> **Status:** Phase 2 (core operations). Sync, refresh, the resource tree, diff, manifests, logs, events
-> and sync history are in. Multi-selection, bulk operations and the command palette land in Phase 3.
+> **Status:** Phase 3 (advanced UX). Browsing, sync and refresh, the detail tabs, multi-selection with
+> bulk operations, the command palette and live updates over the watch API are in. Rollback, selective
+> sync and the other-entity screens (ApplicationSets, Projects, Clusters, Repositories) land in Phase 4.
 
 ## Features
 
@@ -18,6 +19,9 @@ production and read-only indicators.
   each behind a confirmation dialog, with the operation tracked to completion
 - Streamed pod logs with follow mode
 - Secret data masked by default in the Diff and Manifest tabs
+- Multi-selection (`Space`/`x`) and bulk sync, bounded by `operations.maxConcurrency`
+- Command palette (`Ctrl+K`): fuzzy search over everything you can do right now, with its key shown
+- Live updates over the watch API with `refresh.strategy: watch`, falling back to polling if it drops
 - Preview panel and health/sync dashboard that adapt to the terminal size
 - Multiple contexts with an in-app switcher; credentials and caches are isolated per context
 - Polling with backoff on errors, and manual reload; polling never triggers a reconcile

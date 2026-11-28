@@ -85,6 +85,60 @@ describe("toApplication: extended history and operationState", () => {
   })
 })
 
+describe("toApplication: status.resources", () => {
+  test("maps per-resource sync status, defaulting hook/requiresPruning to false", () => {
+    const raw = applicationSchema.parse({
+      metadata: { name: "payments-api", namespace: "argocd" },
+      spec: { project: "payments" },
+      status: {
+        resources: [
+          {
+            group: "apps",
+            version: "v1",
+            kind: "Deployment",
+            namespace: "payments",
+            name: "payments-api",
+            status: "OutOfSync",
+            health: { status: "Degraded" },
+            requiresPruning: true,
+          },
+          { version: "v1", kind: "Service", namespace: "payments", name: "payments-api", status: "Synced" },
+        ],
+      },
+    })
+    const app = toApplication(raw)
+    expect(app.resources).toEqual([
+      {
+        group: "apps",
+        version: "v1",
+        kind: "Deployment",
+        namespace: "payments",
+        name: "payments-api",
+        syncStatus: "OutOfSync",
+        health: { status: "Degraded", message: undefined },
+        hook: false,
+        requiresPruning: true,
+      },
+      {
+        group: undefined,
+        version: "v1",
+        kind: "Service",
+        namespace: "payments",
+        name: "payments-api",
+        syncStatus: "Synced",
+        health: undefined,
+        hook: false,
+        requiresPruning: false,
+      },
+    ])
+  })
+
+  test("defaults to an empty array when the API omits status.resources", () => {
+    const raw = applicationSchema.parse({ metadata: { name: "api" } })
+    expect(toApplication(raw).resources).toEqual([])
+  })
+})
+
 describe("toResourceNode", () => {
   test("maps refs, health and info, defaulting syncStatus to Unknown", () => {
     const raw = resourceNodeSchema.parse({

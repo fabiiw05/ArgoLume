@@ -22,9 +22,11 @@ import {
 import { activeScopes, KeymapProvider, useKeyScope } from "./hooks/use-keymap.tsx"
 import { ApplicationDetailScreen } from "./screens/application-detail/application-detail-screen.tsx"
 import { ApplicationsScreen } from "./screens/applications/applications-screen.tsx"
+import { BulkDialog } from "./screens/applications/bulk-dialog.tsx"
 import { SyncDialog } from "./screens/applications/sync-dialog.tsx"
 import { ContextSwitcher } from "./screens/contexts/context-switcher.tsx"
 import { HelpDialog } from "./screens/help/help-dialog.tsx"
+import { CommandPalette } from "./screens/palette/command-palette.tsx"
 import { ThemePicker } from "./screens/settings/theme-picker.tsx"
 
 /** Keeps a render-time error in one screen from taking down the whole TUI. */
@@ -153,6 +155,12 @@ function ContextView({ contextName, width, height }: { contextName: string; widt
           syncCommands={syncCommands}
         />
       ) : null}
+      {typeof overlay === "object" && overlay?.kind === "palette" ? (
+        <CommandPalette screenWidth={width} screenHeight={height} apps={apps.data} />
+      ) : null}
+      {typeof overlay === "object" && overlay?.kind === "bulk" ? (
+        <BulkDialog screenWidth={width} screenHeight={height} apps={apps.data} syncCommands={syncCommands} />
+      ) : null}
     </box>
   )
 }
@@ -174,6 +182,10 @@ function Root() {
       if (!contextName) return
       void queryClient.invalidateQueries({ queryKey: queryKeys.context(contextName) })
       actions.notify("Reloading…")
+    },
+    palette: () => {
+      if (!contextName) return
+      actions.setOverlay({ kind: "palette" })
     },
   })
   // Fallback so "back" works even if the detail screen failed to render.

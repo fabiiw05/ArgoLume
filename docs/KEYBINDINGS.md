@@ -14,34 +14,39 @@ Active on the list and detail screens.
 | `c`      | `contexts` | Switch context           |
 | `t`      | `themes`   | Change theme             |
 | `ctrl+r` | `reload`   | Reload data from Argo CD |
+| `ctrl+k` | `palette`  | Open command palette     |
 
 ## List
 
-| Keys                  | Action          | Description                          |
-| --------------------- | --------------- | ------------------------------------ |
-| `j`, `down`           | `moveDown`      | Move down                            |
-| `k`, `up`             | `moveUp`        | Move up                              |
-| `g g`, `home`         | `top`           | Go to top                            |
-| `G`, `end`            | `bottom`        | Go to bottom                         |
-| `ctrl+d`, `pagedown`  | `pageDown`      | Page down                            |
-| `ctrl+u`, `pageup`    | `pageUp`        | Page up                              |
-| `enter`, `l`, `right` | `open`          | Open details                         |
-| `/`                   | `filter`        | Filter applications                  |
-| `esc`                 | `clearFilter`   | Clear filter (text and quick filter) |
-| `f`                   | `cyclePreset`   | Cycle quick filter                   |
-| `>`                   | `sortNext`      | Sort by next column                  |
-| `<`                   | `sortPrev`      | Sort by previous column              |
-| `!`                   | `sortReverse`   | Reverse sort order                   |
-| `p`                   | `togglePreview` | Toggle preview panel                 |
-| `o`                   | `openBrowser`   | Open in Argo CD Web UI               |
-| `s`                   | `sync`          | Sync application                     |
-| `S`                   | `syncOptions`   | Sync with options                    |
-| `r`                   | `refresh`       | Refresh application                  |
-| `R`                   | `hardRefresh`   | Hard refresh (force reconciliation)  |
-| `q`                   | `quit`          | Quit                                 |
+| Keys                  | Action           | Description                          |
+| --------------------- | ---------------- | ------------------------------------ |
+| `j`, `down`           | `moveDown`       | Move down                            |
+| `k`, `up`             | `moveUp`         | Move up                              |
+| `g g`, `home`         | `top`            | Go to top                            |
+| `G`, `end`            | `bottom`         | Go to bottom                         |
+| `ctrl+d`, `pagedown`  | `pageDown`       | Page down                            |
+| `ctrl+u`, `pageup`    | `pageUp`         | Page up                              |
+| `enter`, `l`, `right` | `open`           | Open details                         |
+| `/`                   | `filter`         | Filter applications                  |
+| `esc`                 | `clearFilter`    | Clear filter (text and quick filter) |
+| `f`                   | `cyclePreset`    | Cycle quick filter                   |
+| `>`                   | `sortNext`       | Sort by next column                  |
+| `<`                   | `sortPrev`       | Sort by previous column              |
+| `!`                   | `sortReverse`    | Reverse sort order                   |
+| `p`                   | `togglePreview`  | Toggle preview panel                 |
+| `o`                   | `openBrowser`    | Open in Argo CD Web UI               |
+| `s`                   | `sync`           | Sync application                     |
+| `S`                   | `syncOptions`    | Sync with options                    |
+| `r`                   | `refresh`        | Refresh application                  |
+| `R`                   | `hardRefresh`    | Hard refresh (force reconciliation)  |
+| `q`                   | `quit`           | Quit                                 |
+| `space`, `x`          | `toggleSelect`   | Toggle selection of this application |
+| `ctrl+a`              | `selectAll`      | Select all visible applications      |
+| `X`                   | `clearSelection` | Clear selection                      |
 
 Sync, refresh and hard refresh always ask for confirmation first, and are unavailable in read-only
-contexts. See [Operations](#operations).
+contexts. See [Operations](#operations). `s`/`S` act on the current multi-selection when one exists,
+otherwise on the cursor row.
 
 ## Detail
 
@@ -89,6 +94,28 @@ application and what will happen.
   Neither is ever triggered by polling.
 - Secret data is masked in the Diff and Manifest tabs unless `m` is pressed.
 
+### Bulk operations
+
+With a multi-selection (`space`/`x`, `ctrl+a`, cleared with `X`), `s` and `S` act on every selected
+application instead of the cursor row.
+
+- The dialog lists every affected application and the options, and always requires a confirmation step —
+  a bulk change is dangerous in itself, so there is no one-keypress path.
+- In a `production` context, the **context** name must be typed to confirm, since there is no single
+  application name.
+- At most `operations.maxConcurrency` applications are synced at a time (see
+  [Configuration](CONFIGURATION.md)). One failure does not stop the rest, and the outcome is reported as
+  a single summary of what succeeded and what failed.
+
+## Command palette
+
+`Ctrl+K` lists everything you can do on the current screen, with the key for each, and filters as you
+type. Enter runs the selected action; Esc closes. While it is open, `↑`/`↓` (or `Ctrl+P`/`Ctrl+N`) move
+the selection and every other key goes into the search box.
+
+Actions that exist but are currently unavailable — a sync in a read-only context, for example — are
+listed with the reason instead of being hidden, and do nothing when run.
+
 ## Dialog
 
 Help, context switcher, theme picker and confirmation dialogs.
@@ -99,6 +126,18 @@ Help, context switcher, theme picker and confirmation dialogs.
 | `k`, `up`, `ctrl+p`   | `moveUp`   | Move up     |
 | `enter`               | `confirm`  | Select      |
 | `esc`, `q`            | `cancel`   | Close       |
+
+## Palette
+
+While the command palette is open. Only non-text keys are bound, so letters, digits, space and
+backspace reach its search box.
+
+| Keys             | Action     | Description         |
+| ---------------- | ---------- | ------------------- |
+| `down`, `ctrl+n` | `moveDown` | Move down           |
+| `up`, `ctrl+p`   | `moveUp`   | Move up             |
+| `enter`          | `run`      | Run selected action |
+| `esc`            | `cancel`   | Close               |
 
 ## Input
 
@@ -112,7 +151,8 @@ While typing a filter.
 ## Scope rules
 
 - Text input focused: only `input` bindings apply; other keys go to the input.
-- Dialog open: only `dialog` bindings apply.
+- Command palette open: only `palette` bindings apply; every other key goes into its search box.
+- Any other dialog open: only `dialog` bindings apply.
 - Otherwise: the screen scope (`list` or `detail`), then `global`. The screen scope wins when both bind
   the same key.
 - `Ctrl+C` always exits and cannot be rebound.
@@ -141,7 +181,11 @@ list:
 - Format: `scope: { action: key }` or `scope: { action: [keys] }`.
 - An override replaces the whole key list of that action. `[]` unbinds it.
 - Unknown scopes, unknown actions and invalid keys stop startup with an error.
-- Conflicts are not detected. Within a scope, the action listed first in the tables above wins.
+- Conflicts within a scope are detected at startup and reported the same way: two actions bound to the
+  same key, or an ambiguous sequence prefix (e.g. binding `g` alone while `g g` is also bound — the
+  resolver could not tell which one you meant). The error names the offending scope, action and key.
+  Defaults are guaranteed conflict-free.
+- The help overlay (`?`) marks bindings that came from `keybindings.yaml` with `(custom)`.
 - Quote YAML special characters, e.g. `"?"`, `"!"`, `">"`.
 
 ## Filter syntax

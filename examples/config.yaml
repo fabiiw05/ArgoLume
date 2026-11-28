@@ -4,7 +4,8 @@ currentContext: development
 
 refresh:
   interval: 15s
-  strategy: polling
+  # poll (default) or watch
+  strategy: poll
 
 operations:
   maxConcurrency: 3

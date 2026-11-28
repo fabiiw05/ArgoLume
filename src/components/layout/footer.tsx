@@ -8,24 +8,24 @@ import { Line, type Segments } from "../text/line.tsx"
 const TOAST_MS = 3500
 
 const HINTS: Record<KeyScope, [KeyScope, string, string][]> = {
+  // Ordered by importance: the tail is clipped on a narrow terminal. Everything
+  // omitted here is still reachable from the help overlay and the command palette.
   list: [
     ["global", "help", "Help"],
     ["list", "filter", "Filter"],
     ["list", "cyclePreset", "Quick"],
-    ["list", "sortNext", "Sort"],
     ["list", "open", "Details"],
+    ["list", "toggleSelect", "Select"],
     ["list", "sync", "Sync"],
-    ["list", "openBrowser", "Web"],
+    ["global", "palette", "Actions"],
     ["global", "contexts", "Context"],
-    ["global", "themes", "Theme"],
-    ["global", "reload", "Reload"],
     ["list", "quit", "Quit"],
   ],
   detail: [
     ["detail", "scrollDown", "Scroll"],
     ["detail", "nextTab", "Tabs"],
     ["detail", "sync", "Sync"],
-    ["detail", "openBrowser", "Web"],
+    ["global", "palette", "Actions"],
     ["global", "help", "Help"],
     ["global", "contexts", "Context"],
     ["detail", "back", "Back"],
@@ -35,6 +35,12 @@ const HINTS: Record<KeyScope, [KeyScope, string, string][]> = {
     ["dialog", "moveUp", "Up"],
     ["dialog", "confirm", "Select"],
     ["dialog", "cancel", "Close"],
+  ],
+  palette: [
+    ["palette", "moveDown", "Down"],
+    ["palette", "moveUp", "Up"],
+    ["palette", "run", "Run"],
+    ["palette", "cancel", "Close"],
   ],
   input: [
     ["input", "submit", "Apply"],

@@ -13,6 +13,7 @@ export const DEFAULT_KEYBINDINGS = {
     contexts: { keys: ["c"], description: "Switch context" },
     themes: { keys: ["t"], description: "Change theme" },
     reload: { keys: ["ctrl+r"], description: "Reload data from Argo CD" },
+    palette: { keys: ["ctrl+k"], description: "Open command palette" },
   },
   list: {
     moveDown: { keys: ["j", "down"], description: "Move down" },
@@ -35,6 +36,9 @@ export const DEFAULT_KEYBINDINGS = {
     syncOptions: { keys: ["S"], description: "Sync with options" },
     refresh: { keys: ["r"], description: "Refresh application" },
     hardRefresh: { keys: ["R"], description: "Hard refresh (force reconciliation)" },
+    toggleSelect: { keys: ["space", "x"], description: "Toggle selection of this application" },
+    selectAll: { keys: ["ctrl+a"], description: "Select all visible applications" },
+    clearSelection: { keys: ["X"], description: "Clear selection" },
   },
   detail: {
     scrollDown: { keys: ["j", "down"], description: "Scroll down" },
@@ -67,6 +71,18 @@ export const DEFAULT_KEYBINDINGS = {
     moveUp: { keys: ["k", "up", "ctrl+p"], description: "Move up" },
     confirm: { keys: ["enter"], description: "Select" },
     cancel: { keys: ["esc", "q"], description: "Close" },
+  },
+  /**
+   * The command palette's own scope, active only while it is open. Unlike
+   * `dialog`, it binds no letters (not even `j`/`k`/`q`) or `space`: those
+   * must stay free for its query text, which a native input handles
+   * directly once a key is left unbound here.
+   */
+  palette: {
+    moveDown: { keys: ["down", "ctrl+n"], description: "Move down" },
+    moveUp: { keys: ["up", "ctrl+p"], description: "Move up" },
+    run: { keys: ["enter"], description: "Run selected action" },
+    cancel: { keys: ["esc"], description: "Close" },
   },
   input: {
     submit: { keys: ["enter"], description: "Apply" },

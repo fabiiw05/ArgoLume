@@ -1,6 +1,6 @@
 # ArgoLume Implementation Plan
 
-Status: **Phases 0, 1 and 2 implemented** (2026-11). This document records the research,
+Status: **Phases 0 through 3 implemented** (2026-11). This document records the research,
 risks, decisions and task breakdown, and is the backlog for later phases.
 
 ## 1. Research summary
@@ -132,13 +132,40 @@ Decisions worth remembering:
 Out of scope for Phase 2 by design: multi-selection and bulk operations, command palette, rollback,
 selective sync, auto-sync toggle, watch API.
 
-## 6. Next phases (backlog)
+## 6. Phase 3 — Advanced UX ✅
 
-### Phase 3 — Advanced UX
+| Task                                                                         | Main files                                                                                           |
+| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Action registry shared by the key dispatcher and the palette                 | `src/keybindings/{registry.ts,actions.ts}`, `src/hooks/use-keymap.tsx`                               |
+| Keybinding conflict detection, custom-binding visibility in help             | `src/keybindings/resolver.ts`, `src/screens/help/help-dialog.tsx`                                    |
+| Command palette (fuzzy ranking, grouped, disabled actions shown with reason) | `src/screens/palette/{command-palette.tsx,fuzzy-match.ts}`                                           |
+| Multi-selection in the list, bulk sync with a concurrency limit              | `src/stores/app-store.ts`, `src/screens/applications/bulk-dialog.tsx`, `src/commands/concurrency.ts` |
+| Watch API behind `refresh.strategy: watch`, with reconnect and fallback      | `src/api/watch.ts`, `src/hooks/use-application-watch.ts`, `src/hooks/queries.ts`                     |
+| Per-resource sync status merged from `status.resources[]`                    | `src/api/mappers.ts`, `src/domain/resource-tree.ts`, `…/resources.ts`                                |
+| Performance measurement of the whole render path at 5,000 applications       | `tests/ui/perf-5000.test.tsx`                                                                        |
 
-Multi-selection + bulk operations with a concurrency limiter (`operations.maxConcurrency`), command palette
-(fuzzy, contextual, uses the same action registry as keybindings), custom keybinding polish, watch API
-(`/api/v1/stream/applications`) behind `refresh.strategy: watch`, performance work (row virtualization is already in place).
+Decisions worth remembering:
+
+- The registry is the **single** lookup for "what would pressing this key do". `AvailableAction.run()`
+  re-resolves the handler at call time, so the palette runs the real handler instead of a second table,
+  and invoking a stale entry after its component unmounted is a safe no-op.
+- The palette has its own `palette` key scope bound only to non-text keys, so letters fall through to a
+  real OpenTUI `<input>`. It must not set the shared `inputMode`, which also drives the list's filter input.
+- `s`/`S` act on the selection when one exists, otherwise on the row under the cursor. Bulk always
+  confirms, with the **context** name typed in production contexts (there is no single application name).
+- Watch events are applied with `setQueryData(key, current => …)` and never from a snapshot taken at
+  connect time: a list fetch resolving between the snapshot and the first event truncated the list to the
+  event's contents (reproduced live as "2 apps" instead of 128).
+- Falling back from watch to polling is terminal for that mount by design; a context switch, `Ctrl+R` or
+  re-enabling watch starts over.
+- Measured at 5,000 applications: initial render ~400 ms, filtering ~70 ms, paging ~190 ms, detail open
+  ~20 ms, resize ~21 ms, select-all plus render ~200 ms, sorting ~220–260 ms. Only sorting stands out, and
+  it is **not** in ArgoLume's code: filter plus sort is ~5 ms and the React commit ~5 ms, so the rest sits
+  in OpenTUI's native paint path when the whole order changes. Left unfixed rather than papered over.
+
+Out of scope for Phase 3 by design: rollback, selective sync, auto-sync toggle, and the other-entity screens.
+
+## 7. Next phases (backlog)
 
 ### Phase 4 — Extended management
 
@@ -151,7 +178,7 @@ external credential command (`credentialCommand: ["op", "read", "…"]`) via the
 Screenshots/GIF from `--demo`, GitHub Releases with standalone binaries for darwin/linux × arm64/amd64
 (`bun build --compile --target=bun-<os>-<arch>`; verify OpenTUI native lib per target), Homebrew formula.
 
-## 7. Verification policy
+## 8. Verification policy
 
 At the end of every phase: `bun run typecheck && bun run lint && bun test`, plus a manual `bun run demo`
 smoke test. Tests never contact a real Argo CD and never perform mutations against real systems.
