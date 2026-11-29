@@ -6,7 +6,7 @@ import { normalizeKeyEvent } from "../keybindings/keys.ts"
 import type { ActionHandler, ActionHandlers, AvailableAction } from "../keybindings/registry.ts"
 import { ActionRegistry } from "../keybindings/registry.ts"
 import { KeyResolver } from "../keybindings/resolver.ts"
-import type { AppState } from "../stores/app-store.ts"
+import type { AppState, Screen } from "../stores/app-store.ts"
 import { useServices } from "./services.tsx"
 
 export type { ActionHandler, ActionHandlers, AvailableAction }
@@ -18,6 +18,9 @@ interface KeymapContextValue {
 
 const KeymapContext = createContext<KeymapContextValue | null>(null)
 
+/** Screens with their own read-only entity list scope (FAB-30..33), navigated to via the view switcher. */
+const ENTITY_SCREENS = new Set<Screen["name"]>(["applicationsets", "projects", "clusters", "repositories"])
+
 /**
  * Keyboard scope rules:
  * - text input focused  → only `input` bindings (everything else goes to the input)
@@ -25,14 +28,26 @@ const KeymapContext = createContext<KeymapContextValue | null>(null)
  * - another dialog open  → only `dialog` bindings
  * - otherwise            → current screen scope, then `global`
  * Ctrl+C always exits.
+ *
+ * A credential prompt (FAB-38) counts as a text input too: it owns the
+ * keyboard the same way, but without flipping the shared `inputMode` flag,
+ * which the applications screen also reads to decide whether to render its
+ * own (visible) filter `<input>` — flipping it here would surface a second,
+ * unrelated focused input underneath the password dialog.
  */
-export function activeScopes(state: Pick<AppState, "inputMode" | "overlay" | "screen">): KeyScope[] {
-  if (state.inputMode) return ["input"]
+export function activeScopes(
+  state: Pick<AppState, "inputMode" | "overlay" | "screen"> & {
+    credentialPrompt?: AppState["credentialPrompt"]
+  },
+): KeyScope[] {
+  if (state.inputMode || state.credentialPrompt) return ["input"]
   if (typeof state.overlay === "object" && state.overlay !== null && state.overlay.kind === "palette") {
     return ["palette"]
   }
   if (state.overlay) return ["dialog"]
-  return [state.screen.name === "application-detail" ? "detail" : "list", "global"]
+  if (state.screen.name === "application-detail") return ["detail", "global"]
+  if (ENTITY_SCREENS.has(state.screen.name)) return ["entities", "global"]
+  return ["list", "global"]
 }
 
 export function KeymapProvider({ children }: { children: ReactNode }) {

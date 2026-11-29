@@ -1,10 +1,22 @@
-import type { ApiApplication } from "../../src/api/schemas.ts"
+import type {
+  ApiApplication,
+  ApiApplicationSet,
+  ApiAppProject,
+  ApiCluster,
+  ApiRepository,
+} from "../../src/api/schemas.ts"
 import { generateApplications } from "../../src/mock/generator.ts"
 
 export interface MockServerOptions {
   token: string
   apps?: ApiApplication[]
   version?: string
+  /** When set, `POST /api/v1/session` issues `token` for this username/password. */
+  sessionLogin?: { username: string; password: string }
+  applicationSets?: ApiApplicationSet[]
+  projects?: ApiAppProject[]
+  clusters?: ApiCluster[]
+  repositories?: ApiRepository[]
 }
 
 export interface RecordedRequest {
@@ -22,7 +34,20 @@ export interface RecordedRequest {
 export function startMockArgoCd(options: MockServerOptions) {
   const apps = options.apps ?? generateApplications({ count: 25, seed: 3 })
   const requests: RecordedRequest[] = []
-  const state = { failNext: 0, failStatus: 503, delayMs: 0 }
+  const state: {
+    failNext: number
+    failStatus: number
+    delayMs: number
+    denyPaths: string[]
+    /** Rejects the next N authenticated requests with 401, regardless of the bearer token given. */
+    failAuthNext: number
+  } = {
+    failNext: 0,
+    failStatus: 503,
+    delayMs: 0,
+    denyPaths: [],
+    failAuthNext: 0,
+  }
 
   const server = Bun.serve({
     port: 0,
@@ -53,11 +78,50 @@ export function startMockArgoCd(options: MockServerOptions) {
       }
       if (url.pathname === "/api/version")
         return Response.json({ Version: options.version ?? "v3.6.3+abcdef" })
+      if (url.pathname === "/api/v1/session" && req.method === "POST") {
+        const creds = body as { username?: string; password?: string } | undefined
+        if (
+          options.sessionLogin &&
+          creds?.username === options.sessionLogin.username &&
+          creds?.password === options.sessionLogin.password
+        ) {
+          return Response.json({ token: options.token })
+        }
+        return Response.json(
+          { error: "invalid session", code: 16, message: "invalid username or password" },
+          { status: 401 },
+        )
+      }
+      if (state.failAuthNext > 0) {
+        state.failAuthNext--
+        return Response.json(
+          { error: "invalid session", code: 16, message: "invalid session: token signature is invalid" },
+          { status: 401 },
+        )
+      }
       if (req.headers.get("authorization") !== `Bearer ${options.token}`) {
         return Response.json(
           { error: "invalid session", code: 16, message: "invalid session: token is invalid" },
           { status: 401 },
         )
+      }
+      if (state.denyPaths.includes(url.pathname)) {
+        return Response.json(
+          { error: "permission denied", code: 7, message: "permission denied: applications, get" },
+          { status: 403 },
+        )
+      }
+      if (url.pathname === "/api/v1/applicationsets" && req.method === "GET") {
+        return Response.json({ items: options.applicationSets ?? [] })
+      }
+      if (url.pathname === "/api/v1/projects" && req.method === "GET") {
+        return Response.json({ items: options.projects ?? [] })
+      }
+      if (url.pathname === "/api/v1/clusters" && req.method === "GET") {
+        return Response.json({ items: options.clusters ?? [] })
+      }
+      if (url.pathname === "/api/v1/repositories" && req.method === "GET") {
+        return Response.json({ items: options.repositories ?? [] })
       }
       if (url.pathname === "/api/v1/applications" && req.method === "GET") {
         const ns = url.searchParams.get("appNamespace")
@@ -84,6 +148,21 @@ export function startMockArgoCd(options: MockServerOptions) {
         const app = apps.find((a) => a.metadata.name === name)
         if (!app) return Response.json({ code: 5, message: "not found" }, { status: 404 })
         return Response.json(app)
+      }
+      const rollbackMatch = /^\/api\/v1\/applications\/([^/]+)\/rollback$/.exec(url.pathname)
+      if (rollbackMatch && req.method === "POST") {
+        const name = decodeURIComponent(rollbackMatch[1] ?? "")
+        const app = apps.find((a) => a.metadata.name === name)
+        if (!app) return Response.json({ code: 5, message: "not found" }, { status: 404 })
+        return Response.json(app)
+      }
+      const specMatch = /^\/api\/v1\/applications\/([^/]+)\/spec$/.exec(url.pathname)
+      if (specMatch && req.method === "PUT") {
+        const name = decodeURIComponent(specMatch[1] ?? "")
+        const app = apps.find((a) => a.metadata.name === name)
+        if (!app) return Response.json({ code: 5, message: "not found" }, { status: 404 })
+        app.spec = body as ApiApplication["spec"]
+        return Response.json(app.spec)
       }
       const treeMatch = /^\/api\/v1\/applications\/([^/]+)\/resource-tree$/.exec(url.pathname)
       if (treeMatch && req.method === "GET") {

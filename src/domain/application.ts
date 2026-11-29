@@ -138,6 +138,16 @@ export function isSyncFailed(app: Application): boolean {
   return app.operation?.phase === "Failed" || app.operation?.phase === "Error"
 }
 
+/**
+ * The deployment before the one currently deployed (`history` is oldest-first;
+ * the last entry is the current one). `undefined` with a single entry or no
+ * history at all — there is nothing earlier to roll back to, and the
+ * currently deployed revision is never itself a rollback target.
+ */
+export function previousHistoryEntry(app: Application): RevisionHistoryEntry | undefined {
+  return app.history.length < 2 ? undefined : app.history[app.history.length - 2]
+}
+
 /** Human readable destination (cluster name preferred over URL). */
 export function destinationCluster(app: Application): string {
   return app.destination.name || app.destination.server || "-"

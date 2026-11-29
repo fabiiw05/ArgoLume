@@ -52,6 +52,10 @@ async function main(): Promise<void> {
     themeId: startup.themeId,
     showPreview: startup.config.ui.showPreview,
   })
+  // Must happen before the first render triggers a query against a
+  // session-login context: ContextRegistry.dataSource() reads this lazily,
+  // but only once per context, so it has to be set before that first call.
+  startup.contexts.setPasswordPrompt((contextName) => store.getState().requestCredentialPassword(contextName))
   if (startup.initialContext) startup.persist({ lastContext: startup.initialContext })
 
   // Keep the terminal background in sync with live theme changes.

@@ -68,6 +68,10 @@ const TLS_ERROR_CODES = new Set([
   "CERT_UNTRUSTED",
 ])
 
+function isUnauthorized(error: unknown): boolean {
+  return error instanceof ArgoApiError && error.status === 401
+}
+
 export function normalizeServerUrl(server: string): string {
   const trimmed = server.trim().replace(/\/+$/, "")
   if (/^https?:\/\//i.test(trimmed)) return trimmed
@@ -132,9 +136,30 @@ export class ArgoHttpClient {
     return url.toString()
   }
 
+  /**
+   * One 401 retry after invalidating the cached token (if the provider
+   * supports it). A 401 is an authentication-layer rejection that happens
+   * before a mutation's handler runs, so a cached token going stale between
+   * requests can never leave a mutation half-applied: the failed attempt
+   * never reached the point of changing state, and this retries the same
+   * call exactly once more with a fresh token rather than looping.
+   */
+  private async withAuthRetry<T>(attempt: () => Promise<T>): Promise<T> {
+    try {
+      return await attempt()
+    } catch (error) {
+      if (!this.credentials.invalidate || !isUnauthorized(error)) throw error
+      this.credentials.invalidate()
+      return await attempt()
+    }
+  }
+
   async request<T>(method: HttpMethod, path: string, options: RequestOptions<T>): Promise<T> {
     this.assertWritable(method, path, options.query)
+    return this.withAuthRetry(() => this.requestOnce(method, path, options))
+  }
 
+  private async requestOnce<T>(method: HttpMethod, path: string, options: RequestOptions<T>): Promise<T> {
     const token = await this.credentials.getToken()
     const headers: Record<string, string> = { Accept: "application/json", "User-Agent": this.userAgent }
     if (token) headers.Authorization = `Bearer ${token}`
@@ -197,10 +222,31 @@ export class ArgoHttpClient {
    * Streams line-delimited JSON (grpc-gateway `{"result":...}` / `{"error":...}`
    * envelopes). `timeoutMs` only bounds the wait for response headers: once
    * they arrive, a `follow` stream runs until the caller's `signal` aborts.
+   * Retries once after invalidating a stale token, but only if the attempt
+   * failed before yielding anything — a 401 that arrives after items have
+   * already reached the caller must not restart the stream and re-deliver
+   * them.
    */
   async *stream<T>(method: HttpMethod, path: string, options: StreamOptions<T>): AsyncGenerator<T> {
     this.assertWritable(method, path, options.query)
+    let yielded = false
+    try {
+      for await (const item of this.streamOnce(method, path, options)) {
+        yielded = true
+        yield item
+      }
+    } catch (error) {
+      if (yielded || !this.credentials.invalidate || !isUnauthorized(error)) throw error
+      this.credentials.invalidate()
+      yield* this.streamOnce(method, path, options)
+    }
+  }
 
+  private async *streamOnce<T>(
+    method: HttpMethod,
+    path: string,
+    options: StreamOptions<T>,
+  ): AsyncGenerator<T> {
     const token = await this.credentials.getToken()
     const headers: Record<string, string> = { Accept: "application/json", "User-Agent": this.userAgent }
     if (token) headers.Authorization = `Bearer ${token}`

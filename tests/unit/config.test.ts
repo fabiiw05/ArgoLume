@@ -120,6 +120,105 @@ describe("config validation", () => {
     expect(paths).toContain("contexts[1].name")
   })
 
+  test("accepts each credential source", () => {
+    const cliContext = validateConfig(
+      {
+        contexts: [
+          { name: "a", server: "https://a", credentials: { type: "cliContext", cliContext: "a-cli" } },
+        ],
+      },
+      "config.yaml",
+    )
+    expect(cliContext.contexts[0]?.credentials).toMatchObject({ type: "cliContext", cliContext: "a-cli" })
+
+    const session = validateConfig(
+      {
+        contexts: [
+          {
+            name: "b",
+            server: "https://b",
+            credentials: { type: "session", username: "admin", passwordEnv: "ARGOCD_B_PASSWORD" },
+          },
+        ],
+      },
+      "config.yaml",
+    )
+    expect(session.contexts[0]?.credentials).toMatchObject({ type: "session", username: "admin" })
+
+    const command = validateConfig(
+      {
+        contexts: [
+          {
+            name: "c",
+            server: "https://c",
+            credentials: { type: "command", command: ["op", "read", "op://vault/argocd/token"] },
+          },
+        ],
+      },
+      "config.yaml",
+    )
+    expect(command.contexts[0]?.credentials).toMatchObject({ type: "command" })
+    expect(command.contexts[0]?.credentials && "timeout" in command.contexts[0].credentials).toBe(true)
+  })
+
+  test("rejects tokenEnv and credentials together on the same context", () => {
+    const issues = issuesOf(() =>
+      validateConfig(
+        {
+          contexts: [
+            {
+              name: "a",
+              server: "https://a",
+              tokenEnv: "A_TOKEN",
+              credentials: { type: "cliContext", cliContext: "a-cli" },
+            },
+          ],
+        },
+        "config.yaml",
+      ),
+    )
+    expect(issues[0]?.path).toBe("contexts[0].credentials")
+    expect(issues[0]?.message).toContain("mutually exclusive")
+  })
+
+  test("rejects an unknown credentials.type and a credentials object missing its required fields", () => {
+    const badType = issuesOf(() =>
+      validateConfig(
+        { contexts: [{ name: "a", server: "https://a", credentials: { type: "oidc" } }] },
+        "config.yaml",
+      ),
+    )
+    expect(badType.length).toBeGreaterThan(0)
+
+    const missingFields = issuesOf(() =>
+      validateConfig(
+        { contexts: [{ name: "a", server: "https://a", credentials: { type: "command", command: [] } }] },
+        "config.yaml",
+      ),
+    )
+    expect(missingFields.map((i) => i.path)).toContain("contexts[0].credentials.command")
+  })
+
+  test("rejects an unknown key inside credentials (strict object)", () => {
+    const issues = issuesOf(() =>
+      validateConfig(
+        {
+          contexts: [
+            {
+              name: "a",
+              server: "https://a",
+              credentials: { type: "session", username: "admin", password: "plaintext" },
+            },
+          ],
+        },
+        "config.yaml",
+      ),
+    )
+    // The generic plaintext-secret scan catches `password:` before the schema even runs.
+    expect(issues[0]?.path).toBe("contexts[0].credentials.password")
+    expect(issues[0]?.hint).toContain("tokenEnv")
+  })
+
   test("reports YAML syntax errors with a location", () => {
     const file = join(dir, "broken.yaml")
     writeFileSync(file, "theme: [unclosed\n")

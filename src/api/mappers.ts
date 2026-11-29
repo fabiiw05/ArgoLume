@@ -8,16 +8,29 @@ import {
   normalizeSync,
   type SourceType,
 } from "../domain/application.ts"
+import {
+  type ApplicationSet,
+  type Cluster,
+  GENERATOR_KINDS,
+  type GeneratorKind,
+  normalizeConnectionStatus,
+  type Project,
+  type Repository,
+} from "../domain/entities.ts"
 import type { ArgoEvent, LogEntry, ManagedResource, ResourceNode } from "../domain/resource.ts"
 import type { ApplicationWatchEvent, ApplicationWatchEventType } from "./data-source.ts"
 import { ArgoApiError } from "./errors.ts"
 import type {
   ApiApplication,
   ApiApplicationResourceStatus,
+  ApiApplicationSet,
   ApiApplicationSource,
   ApiApplicationWatchEvent,
+  ApiAppProject,
+  ApiCluster,
   ApiEvent,
   ApiLogEntry,
+  ApiRepository,
   ApiResourceDiff,
   ApiResourceNode,
   ApiResourceRef,
@@ -238,6 +251,101 @@ export function toLogEntry(raw: ApiLogEntry): LogEntry {
     timestamp: raw.timeStampStr || raw.timeStamp,
     podName: raw.podName,
     last: raw.last ?? false,
+  }
+}
+
+function generatorKinds(raw: ApiApplicationSet): GeneratorKind[] {
+  const generators = raw.spec?.generators ?? []
+  const kinds = new Set<GeneratorKind>()
+  for (const g of generators) {
+    for (const kind of GENERATOR_KINDS) if (g[kind] !== undefined) kinds.add(kind)
+  }
+  return [...kinds]
+}
+
+export function toApplicationSet(raw: ApiApplicationSet): ApplicationSet {
+  const status = raw.status ?? {}
+  return {
+    name: raw.metadata.name,
+    namespace: raw.metadata.namespace ?? "",
+    generatorKinds: generatorKinds(raw),
+    applications: (status.resources ?? []).map((r) => ({
+      name: r.name ?? "",
+      namespace: r.namespace || undefined,
+      syncStatus: normalizeSync(r.status),
+      health: r.health?.status
+        ? { status: normalizeHealth(r.health.status), message: r.health.message }
+        : undefined,
+    })),
+    conditions: (status.conditions ?? []).map((c) => ({
+      type: c.type || "Unknown",
+      status: c.status || "Unknown",
+      message: c.message,
+      lastTransitionTime: c.lastTransitionTime,
+    })),
+  }
+}
+
+export function toProject(raw: ApiAppProject): Project {
+  const spec = raw.spec ?? {}
+  return {
+    name: raw.metadata.name,
+    description: spec.description,
+    sourceRepos: spec.sourceRepos ?? [],
+    destinations: (spec.destinations ?? []).map((d) => ({
+      server: d.server || undefined,
+      name: d.name || undefined,
+      namespace: d.namespace || undefined,
+    })),
+    roles: (spec.roles ?? []).map((r) => ({
+      name: r.name ?? "",
+      description: r.description,
+      policies: r.policies ?? [],
+      groups: r.groups ?? [],
+    })),
+  }
+}
+
+export function toCluster(raw: ApiCluster): Cluster {
+  // The top-level `connectionState` is the current one; `info.connectionState` mirrors it on some versions.
+  const connection = raw.connectionState ?? raw.info?.connectionState
+  return {
+    server: raw.server ?? "",
+    name: raw.name || raw.server || "",
+    connectionStatus: normalizeConnectionStatus(connection?.status),
+    connectionMessage: connection?.message,
+    serverVersion: raw.info?.serverVersion || raw.serverVersion || undefined,
+    namespaces: raw.namespaces ?? [],
+  }
+}
+
+function repositoryType(raw: ApiRepository): Repository["type"] {
+  if (raw.enableOCI) return "oci"
+  return raw.type === "helm" ? "helm" : "git"
+}
+
+/** True if any credential field is set. The values themselves never enter the domain type. */
+function hasCredentials(raw: ApiRepository): boolean {
+  return Boolean(
+    raw.username ||
+      raw.password ||
+      raw.sshPrivateKey ||
+      raw.bearerToken ||
+      raw.tlsClientCertData ||
+      raw.githubAppPrivateKey ||
+      raw.azureServicePrincipalClientSecret ||
+      raw.gcpServiceAccountKey ||
+      raw.inheritedCreds,
+  )
+}
+
+export function toRepository(raw: ApiRepository): Repository {
+  return {
+    repo: raw.repo ?? "",
+    type: repositoryType(raw),
+    connectionStatus: normalizeConnectionStatus(raw.connectionState?.status),
+    connectionMessage: raw.connectionState?.message,
+    hasCredentials: hasCredentials(raw),
   }
 }
 

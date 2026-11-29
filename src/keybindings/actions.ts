@@ -33,6 +33,7 @@ const ACTION_META: { [S in KeyScope]: Record<ActionOf<S>, ActionMetaEntry> } = {
     themes: { label: "Change Theme", category: "view" },
     reload: { label: "Reload Data", category: "general" },
     palette: { label: "Command Palette", category: "general" },
+    views: { label: "Switch View", category: "navigation" },
   },
   list: {
     moveDown: { label: "Move Down", category: "navigation" },
@@ -58,6 +59,7 @@ const ACTION_META: { [S in KeyScope]: Record<ActionOf<S>, ActionMetaEntry> } = {
     toggleSelect: { label: "Toggle Selection", category: "selection" },
     selectAll: { label: "Select All", category: "selection" },
     clearSelection: { label: "Clear Selection", category: "selection" },
+    toggleAutoSync: { label: "Toggle Auto-Sync", category: "operations" },
   },
   detail: {
     scrollDown: { label: "Scroll Down", category: "navigation" },
@@ -84,6 +86,19 @@ const ACTION_META: { [S in KeyScope]: Record<ActionOf<S>, ActionMetaEntry> } = {
     toggleExpand: { label: "Expand/Collapse Resource", category: "navigation" },
     toggleFollow: { label: "Toggle Log Follow Mode", category: "view" },
     toggleMask: { label: "Toggle Secret Masking", category: "view" },
+    toggleSelect: { label: "Toggle Resource Selection", category: "selection" },
+    clearSelection: { label: "Clear Resource Selection", category: "selection" },
+    rollback: { label: "Rollback", category: "operations" },
+    toggleAutoSync: { label: "Toggle Auto-Sync", category: "operations" },
+  },
+  entities: {
+    moveDown: { label: "Move Down", category: "navigation" },
+    moveUp: { label: "Move Up", category: "navigation" },
+    top: { label: "Go to Top", category: "navigation" },
+    bottom: { label: "Go to Bottom", category: "navigation" },
+    pageDown: { label: "Page Down", category: "navigation" },
+    pageUp: { label: "Page Up", category: "navigation" },
+    back: { label: "Back to List", category: "navigation" },
   },
   dialog: {
     moveDown: { label: "Move Down", category: "dialog" },

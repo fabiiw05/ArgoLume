@@ -118,6 +118,75 @@ describe("ContextRegistry", () => {
   })
 })
 
+describe("ContextRegistry credential wiring", () => {
+  test("picks the env-var provider by default and describes it", () => {
+    const r = new ContextRegistry(config, { demo: false, readOnlyFlag: false, env: {} })
+    expect(r.get("dev")?.credentialSource).toBe("$DEV_TOKEN")
+  })
+
+  test("describes an argocd-CLI-import context without touching disk", () => {
+    const withCli = configSchema.parse({
+      contexts: [
+        {
+          name: "sso",
+          server: "https://argocd-sso.example.com",
+          credentials: { type: "cliContext", cliContext: "sso-cli" },
+        },
+      ],
+    })
+    const r = new ContextRegistry(withCli, { demo: false, readOnlyFlag: false, env: {} })
+    expect(r.get("sso")?.credentialSource).toBe('argocd CLI context "sso-cli"')
+  })
+
+  test("describes a session-login context", () => {
+    const withSession = configSchema.parse({
+      contexts: [
+        {
+          name: "legacy",
+          server: "https://argocd-legacy.example.com",
+          credentials: { type: "session", username: "admin", passwordEnv: "LEGACY_PASSWORD" },
+        },
+      ],
+    })
+    const r = new ContextRegistry(withSession, { demo: false, readOnlyFlag: false, env: {} })
+    expect(r.get("legacy")?.credentialSource).toBe('session login as "admin"')
+  })
+
+  test("describes an external-command context", () => {
+    const withCommand = configSchema.parse({
+      contexts: [
+        {
+          name: "vault",
+          server: "https://argocd-vault.example.com",
+          credentials: { type: "command", command: ["op", "read", "op://vault/argocd/token"] },
+        },
+      ],
+    })
+    const r = new ContextRegistry(withCommand, { demo: false, readOnlyFlag: false, env: {} })
+    expect(r.get("vault")?.credentialSource).toBe("command (op)")
+  })
+
+  test("a session context without passwordEnv and no prompt hook fails clearly, without needing network", async () => {
+    const withSession = configSchema.parse({
+      contexts: [
+        {
+          name: "legacy",
+          server: "https://argocd-legacy.example.com",
+          credentials: { type: "session", username: "admin" },
+        },
+      ],
+    })
+    const r = new ContextRegistry(withSession, { demo: false, readOnlyFlag: false, env: {} })
+    const error = await r
+      .dataSource("legacy")
+      .getVersion()
+      .catch((e) => e)
+    expect(error).toBeInstanceOf(ArgoApiError)
+    expect((error as ArgoApiError).kind).toBe("authentication")
+    expect((error as ArgoApiError).message).toContain("legacy")
+  })
+})
+
 describe("read-only guard (application layer)", () => {
   const r = new ContextRegistry(config, { demo: false, readOnlyFlag: false, env: {} })
   test("blocks read-only and missing contexts", () => {

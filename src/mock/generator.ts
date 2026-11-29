@@ -1,7 +1,11 @@
 import type {
   ApiApplication,
   ApiApplicationResourceStatus,
+  ApiApplicationSet,
+  ApiAppProject,
+  ApiCluster,
   ApiEvent,
+  ApiRepository,
   ApiResourceDiff,
   ApiResourceNode,
 } from "../api/schemas.ts"
@@ -469,4 +473,156 @@ export function generateLogLines(podName: string, count: number, startSeq = 0): 
     const seq = startSeq + i
     return `${podName} ${seq.toString().padStart(4, "0")} level=info msg="heartbeat ${seq}"`
   })
+}
+
+const PROJECTS = [...new Set(COMPONENTS.map((c) => c.project))]
+
+/** One project per component group, plus the implicit "default" every Argo CD instance has. */
+export function generateProjects(environment: string): ApiAppProject[] {
+  const projects: ApiAppProject[] = [
+    {
+      metadata: { name: "default" },
+      spec: {
+        description: "Default project (auto-created by Argo CD)",
+        sourceRepos: ["*"],
+        destinations: [{ server: "*", namespace: "*" }],
+        roles: [],
+      },
+    },
+  ]
+  for (const project of PROJECTS) {
+    projects.push({
+      metadata: { name: project },
+      spec: {
+        description: `${project} applications`,
+        sourceRepos: [`https://github.com/example-org/${project}-gitops.git`, "https://charts.example.com/*"],
+        destinations: [
+          { name: `${environment}-east-1`, namespace: "*" },
+          { name: `${environment}-west-2`, namespace: "*" },
+        ],
+        roles: [
+          {
+            name: "readonly",
+            description: "Read-only access",
+            policies: [`p, proj:${project}:readonly, applications, get, ${project}/*, allow`],
+            groups: [`${project}-viewers`],
+          },
+          {
+            name: "deployer",
+            description: "Can sync applications",
+            policies: [
+              `p, proj:${project}:deployer, applications, get, ${project}/*, allow`,
+              `p, proj:${project}:deployer, applications, sync, ${project}/*, allow`,
+            ],
+            groups: [`${project}-deployers`],
+          },
+        ],
+      },
+    })
+  }
+  return projects
+}
+
+/**
+ * `in-cluster` plus the two regional clusters applications are deployed to.
+ * The second region is always unreachable, so the screen always has a
+ * failing connection to show.
+ */
+export function generateClusters(environment: string): ApiCluster[] {
+  const namespaces = COMPONENTS.map((c) => c.namespace)
+  return [
+    {
+      server: "https://kubernetes.default.svc",
+      name: "in-cluster",
+      namespaces: [],
+      connectionState: { status: "Successful" },
+      info: { serverVersion: "1.29", connectionState: { status: "Successful" } },
+    },
+    {
+      server: `https://${environment}-east-1.eks.example.com`,
+      name: `${environment}-east-1`,
+      namespaces,
+      connectionState: { status: "Successful" },
+      info: { serverVersion: "1.28", connectionState: { status: "Successful" } },
+    },
+    {
+      server: `https://${environment}-west-2.eks.example.com`,
+      name: `${environment}-west-2`,
+      namespaces,
+      connectionState: { status: "Failed", message: "dial tcp 10.0.4.12:443: i/o timeout" },
+      info: { connectionState: { status: "Failed", message: "dial tcp 10.0.4.12:443: i/o timeout" } },
+    },
+  ]
+}
+
+/** One Git repo per project plus a Helm repo (no credentials) and an OCI registry (with credentials). */
+export function generateRepositories(): ApiRepository[] {
+  const repos: ApiRepository[] = PROJECTS.map((project) => ({
+    repo: `https://github.com/example-org/${project}-gitops.git`,
+    type: "git",
+    username: "git-sync",
+    password: "demo-generated",
+    connectionState: { status: "Successful" },
+  }))
+  repos.push(
+    {
+      repo: "https://charts.example.com",
+      type: "helm",
+      name: "example-charts",
+      connectionState: { status: "Successful" },
+    },
+    {
+      repo: "ghcr.io/example-org/charts",
+      type: "helm",
+      enableOCI: true,
+      username: "oci-reader",
+      password: "demo-generated",
+      connectionState: { status: "Successful" },
+    },
+  )
+  return repos
+}
+
+/**
+ * Two ApplicationSets owning several of the apps `generateApplications` just
+ * produced (matched by project), so the screen has real owned-application
+ * data. Demo environments other than "dev" intentionally have none, to
+ * exercise the empty state.
+ */
+export function generateApplicationSets(apps: ApiApplication[], environment: string): ApiApplicationSet[] {
+  if (environment !== "dev") return []
+  const owned = (project: string) =>
+    apps
+      .filter((a) => a.spec?.project === project)
+      .map((a) => ({
+        group: "argoproj.io",
+        version: "v1alpha1",
+        kind: "Application",
+        namespace: a.metadata.namespace,
+        name: a.metadata.name,
+        status: a.status?.sync?.status,
+        health: a.status?.health,
+      }))
+  const upToDateConditions = [
+    {
+      type: "ParametersGenerated",
+      status: "True",
+      message: "Successfully generated parameters for all Applications",
+    },
+    { type: "ResourcesUpToDate", status: "True", message: "ApplicationSet up to date" },
+  ]
+  return [
+    {
+      metadata: { name: "platform-components", namespace: "argocd" },
+      spec: { generators: [{ list: { elements: [] } }] },
+      status: { resources: owned("platform"), conditions: upToDateConditions },
+    },
+    {
+      metadata: { name: "observability-stack", namespace: "argocd" },
+      spec: {
+        generators: [{ git: { repoURL: "https://github.com/example-org/observability-gitops.git" } }],
+      },
+      status: { resources: owned("observability"), conditions: upToDateConditions },
+    },
+  ]
 }

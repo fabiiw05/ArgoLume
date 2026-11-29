@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react"
+import type { AutoSyncCommands } from "../../commands/auto-sync.tsx"
+import { canMutate } from "../../commands/guard.ts"
 import { applicationWebUrl } from "../../commands/open-browser.ts"
+import type { RollbackCommands } from "../../commands/rollback.tsx"
 import type { SyncCommands } from "../../commands/sync.tsx"
 import type { Layout } from "../../components/layout/compute-layout.ts"
 import { Panel } from "../../components/layout/panel.tsx"
 import { errorLines, MessageBlock, staleLine } from "../../components/status/message-block.tsx"
 import { scrollWindow } from "../../components/table/columns.ts"
 import { Line, type Segments } from "../../components/text/line.tsx"
-import type { Application } from "../../domain/application.ts"
+import { type Application, previousHistoryEntry } from "../../domain/application.ts"
 import {
   type FlatResourceRow,
   flattenResourceTree,
@@ -19,7 +22,7 @@ import {
   useManagedResourcesQuery,
   useResourceTreeQuery,
 } from "../../hooks/queries.ts"
-import { useActions, useServices, useTheme } from "../../hooks/services.tsx"
+import { useActions, useActiveContext, useServices, useTheme } from "../../hooks/services.tsx"
 import { useKeyScope } from "../../hooks/use-keymap.tsx"
 import { useLogStream } from "../../hooks/use-log-stream.ts"
 import { diffLines, diffSummary } from "./diff.ts"
@@ -28,7 +31,15 @@ import { historyLines } from "./history.ts"
 import { logLines, logWindow } from "./logs.ts"
 import { manifestLines } from "./manifest.ts"
 import { overviewLines } from "./overview.ts"
-import { defaultExpanded, descendantCountMap, moveResourceSelection, resourceTreeLines } from "./resources.ts"
+import {
+  defaultExpanded,
+  descendantCountMap,
+  managedResourceKeySet,
+  moveResourceSelection,
+  resolveSelectableResource,
+  resourcesFromSelection,
+  resourceTreeLines,
+} from "./resources.ts"
 import { detailTabBarSegments } from "./tab-bar.ts"
 import { type DetailTabId, nextTab, prevTab } from "./tabs.ts"
 
@@ -45,6 +56,8 @@ interface Props {
   placeholder?: Application
   now: number
   syncCommands: SyncCommands
+  rollbackCommands: RollbackCommands
+  autoSyncCommands: AutoSyncCommands
 }
 
 export function ApplicationDetailScreen({
@@ -56,10 +69,13 @@ export function ApplicationDetailScreen({
   placeholder,
   now,
   syncCommands,
+  rollbackCommands,
+  autoSyncCommands,
 }: Props) {
   const { icons } = useTheme()
   const services = useServices()
   const actions = useActions()
+  const context = useActiveContext()
   // `useLogStream`'s start/stop callbacks key off this object's identity, so
   // it must stay stable across renders instead of being a literal.
   const ref = useMemo(() => ({ name: appName, namespace: appNamespace }), [appName, appNamespace])
@@ -75,6 +91,7 @@ export function ApplicationDetailScreen({
 
   const [expanded, setExpanded] = useState<Set<string> | undefined>(undefined)
   const [selectedResourceKey, setSelectedResourceKey] = useState<string | undefined>(undefined)
+  const [resourceSelection, setResourceSelection] = useState<Set<string>>(() => new Set())
   const resourceOffsetRef = useRef(0)
 
   const [maskSecrets, setMaskSecrets] = useState(true)
@@ -128,6 +145,7 @@ export function ApplicationDetailScreen({
     ? flattenResourceTree(resourceTreeData, expanded ?? new Set())
     : []
   const resourceCounts = resourceTreeData ? descendantCountMap(resourceTreeData) : undefined
+  const managedKeys = useMemo(() => (app ? managedResourceKeySet(app.resources) : new Set<string>()), [app])
   const selectedIndex = selectedResourceKey
     ? flatRows.findIndex((r) => resourceKey(r.node) === selectedResourceKey)
     : flatRows.length > 0
@@ -148,6 +166,8 @@ export function ApplicationDetailScreen({
     // Most resources live in the app's destination namespace; only show the
     // ones that differ.
     namespace: app?.destination.namespace,
+    selection: resourceSelection,
+    managedKeys,
   })
   const resourceLines: Segments[] = resourceBaseLines.map((segments, i) =>
     flatRows.length > 0
@@ -236,6 +256,15 @@ export function ApplicationDetailScreen({
         : Math.min(offsets[activeTab], maxOffset)
   }
 
+  const mutationDisabledReason = canMutate(context) ? undefined : `context "${contextName}" is read-only`
+  const rollbackDisabledReason =
+    mutationDisabledReason ??
+    (app?.autoSync.enabled
+      ? "blocked while auto-sync is enabled"
+      : app && !previousHistoryEntry(app)
+        ? "no earlier revision to roll back to"
+        : undefined)
+
   const scrollActive = (to: number) => {
     if (activeTab === "resources") return
     const clamped = Math.max(0, Math.min(maxOffset, to))
@@ -289,10 +318,53 @@ export function ApplicationDetailScreen({
     },
     toggleFollow: () => setLogsFollow((f) => !f),
     toggleMask: () => setMaskSecrets((m) => !m),
-    sync: () => app && syncCommands.requestSync(app),
+    sync: () =>
+      app &&
+      (resourceSelection.size > 0
+        ? syncCommands.requestSync(app, { resources: resourcesFromSelection(flatRows, resourceSelection) })
+        : syncCommands.requestSync(app)),
     syncOptions: () => app && syncCommands.requestSync(app, { withOptions: true }),
     refresh: () => app && syncCommands.requestRefresh(app, "normal"),
     hardRefresh: () => app && syncCommands.requestRefresh(app, "hard"),
+    toggleSelect: () => {
+      if (activeTab !== "resources") return
+      const row = selectedResourceKey
+        ? flatRows.find((r) => resourceKey(r.node) === selectedResourceKey)
+        : flatRows[0]
+      if (!row) return
+      const startKey = resourceKey(row.node)
+      const resolved = resolveSelectableResource(flatRows, managedKeys, startKey)
+      if (!resolved) {
+        actions.notify(
+          `${row.node.kind}/${row.node.name} has no managed resource to sync — nothing to select`,
+          "warning",
+        )
+        return
+      }
+      if (resolved.resolvedFromChild) {
+        actions.notify(
+          `${row.node.kind}/${row.node.name} is not individually syncable; selected its managed resource ${resolved.ref.kind}/${resolved.ref.name} instead`,
+          "info",
+        )
+      }
+      setResourceSelection((prev) => {
+        const next = new Set(prev)
+        if (next.has(resolved.key)) next.delete(resolved.key)
+        else next.add(resolved.key)
+        return next
+      })
+    },
+    clearSelection: () => {
+      if (activeTab === "resources") setResourceSelection(new Set())
+    },
+    rollback: {
+      run: () => app && rollbackCommands.requestRollback(app),
+      disabledReason: rollbackDisabledReason,
+    },
+    toggleAutoSync: {
+      run: () => app && autoSyncCommands.requestToggleAutoSync(app),
+      disabledReason: mutationDisabledReason,
+    },
   })
 
   const diffChangedCount = managedResources.data ? diffSummary(managedResources.data).changedResources : 0

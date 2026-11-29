@@ -1,15 +1,20 @@
 import type { Application, ArgoVersion } from "../domain/application.ts"
+import type { ApplicationSet, Cluster, Project, Repository } from "../domain/entities.ts"
 import type {
   ArgoEvent,
+  AutoSyncUpdate,
   LogEntry,
   LogQuery,
   ManagedResource,
   RefreshMode,
+  RollbackRequest,
   SyncRequest,
 } from "../domain/resource.ts"
 import type { ResourceTreeNode } from "../domain/resource-tree.ts"
 import { getApplication, listApplications } from "./applications.ts"
+import { listApplicationSets } from "./applicationsets.ts"
 import type { ArgoHttpClient } from "./client.ts"
+import { listClusters } from "./clusters.ts"
 import type {
   ApplicationRef,
   ApplicationWatchEvent,
@@ -19,7 +24,9 @@ import type {
 } from "./data-source.ts"
 import { getApplicationEvents } from "./events.ts"
 import { streamLogs } from "./logs.ts"
-import { refreshApplication, syncApplication } from "./operations.ts"
+import { refreshApplication, rollbackApplication, setAutoSync, syncApplication } from "./operations.ts"
+import { listProjects } from "./projects.ts"
+import { listRepositories } from "./repositories.ts"
 import { getManagedResources, getResourceTree } from "./resources.ts"
 import { getVersion } from "./version.ts"
 import { watchApplications } from "./watch.ts"
@@ -61,6 +68,18 @@ export class HttpArgoDataSource implements ArgoDataSource {
     return refreshApplication(this.client, ref, mode, signal)
   }
 
+  rollbackApplication(
+    ref: ApplicationRef,
+    request: RollbackRequest,
+    signal?: AbortSignal,
+  ): Promise<Application> {
+    return rollbackApplication(this.client, ref, request, signal)
+  }
+
+  setAutoSync(ref: ApplicationRef, update: AutoSyncUpdate, signal?: AbortSignal): Promise<Application> {
+    return setAutoSync(this.client, ref, update, signal)
+  }
+
   getResourceTree(ref: ApplicationRef, signal?: AbortSignal): Promise<ResourceTreeNode[]> {
     return getResourceTree(this.client, ref, signal)
   }
@@ -82,5 +101,21 @@ export class HttpArgoDataSource implements ArgoDataSource {
     signal?: AbortSignal,
   ): AsyncIterable<ApplicationWatchEvent> {
     return watchApplications(this.client, options, signal)
+  }
+
+  listApplicationSets(signal?: AbortSignal): Promise<ApplicationSet[]> {
+    return listApplicationSets(this.client, signal)
+  }
+
+  listProjects(signal?: AbortSignal): Promise<Project[]> {
+    return listProjects(this.client, signal)
+  }
+
+  listClusters(signal?: AbortSignal): Promise<Cluster[]> {
+    return listClusters(this.client, signal)
+  }
+
+  listRepositories(signal?: AbortSignal): Promise<Repository[]> {
+    return listRepositories(this.client, signal)
   }
 }

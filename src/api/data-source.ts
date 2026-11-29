@@ -1,10 +1,13 @@
 import type { Application, ArgoVersion } from "../domain/application.ts"
+import type { ApplicationSet, Cluster, Project, Repository } from "../domain/entities.ts"
 import type {
   ArgoEvent,
+  AutoSyncUpdate,
   LogEntry,
   LogQuery,
   ManagedResource,
   RefreshMode,
+  RollbackRequest,
   SyncRequest,
 } from "../domain/resource.ts"
 import type { ResourceTreeNode } from "../domain/resource-tree.ts"
@@ -53,6 +56,14 @@ export interface ArgoDataSource {
   syncApplication(ref: ApplicationRef, request: SyncRequest, signal?: AbortSignal): Promise<Application>
   /** Explicit user action only; never call this from a polling path. */
   refreshApplication(ref: ApplicationRef, mode: RefreshMode, signal?: AbortSignal): Promise<Application>
+  /** Does not check auto-sync; the command layer refuses before calling this (see `operations.ts`). */
+  rollbackApplication(
+    ref: ApplicationRef,
+    request: RollbackRequest,
+    signal?: AbortSignal,
+  ): Promise<Application>
+  /** Spec change, not an operation: no tracked operation results from this. */
+  setAutoSync(ref: ApplicationRef, update: AutoSyncUpdate, signal?: AbortSignal): Promise<Application>
   getResourceTree(ref: ApplicationRef, signal?: AbortSignal): Promise<ResourceTreeNode[]>
   getManagedResources(ref: ApplicationRef, signal?: AbortSignal): Promise<ManagedResource[]>
   getApplicationEvents(ref: ApplicationRef, signal?: AbortSignal): Promise<ArgoEvent[]>
@@ -62,4 +73,8 @@ export interface ArgoDataSource {
     options?: WatchApplicationsOptions,
     signal?: AbortSignal,
   ): AsyncIterable<ApplicationWatchEvent>
+  listApplicationSets(signal?: AbortSignal): Promise<ApplicationSet[]>
+  listProjects(signal?: AbortSignal): Promise<Project[]>
+  listClusters(signal?: AbortSignal): Promise<Cluster[]>
+  listRepositories(signal?: AbortSignal): Promise<Repository[]>
 }

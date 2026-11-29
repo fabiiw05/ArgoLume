@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import type { RevisionHistoryEntry } from "../../../../src/domain/application.ts"
-import { historyLines, shortRevision } from "../../../../src/screens/application-detail/history.ts"
+import {
+  deployedAtLabel,
+  historyLines,
+  shortRevision,
+  sourceDetailLabel,
+} from "../../../../src/screens/application-detail/history.ts"
 import { UNICODE_ICONS } from "../../../../src/themes/icons.ts"
 
 const NOW = Date.UTC(2026, 0, 2, 0, 0, 0)
@@ -22,6 +27,56 @@ describe("shortRevision", () => {
 
   test("leaves a non-SHA revision (e.g. a tag) untouched", () => {
     expect(shortRevision("v1.2.3")).toBe("v1.2.3")
+  })
+})
+
+describe("deployedAtLabel", () => {
+  test('combines the timestamp and relative age, the same as the "Deployed" line', () => {
+    const deployedAt = new Date(NOW - 86_400_000).toISOString()
+    const label = deployedAtLabel(entry({ id: "0", revision: FULL_SHA, deployedAt }), NOW)
+    expect(label).toContain("24h ago")
+    expect(label).toContain("2026-01-01")
+  })
+
+  test("is undefined when the entry has no deployedAt", () => {
+    expect(deployedAtLabel(entry({ id: "0", revision: FULL_SHA }), NOW)).toBeUndefined()
+  })
+})
+
+describe("sourceDetailLabel", () => {
+  test("prefers the chart name when present", () => {
+    const label = sourceDetailLabel(
+      entry({
+        id: "0",
+        revision: FULL_SHA,
+        sources: [
+          { repoURL: "https://example.com/a.git", chart: "grafana", targetRevision: "1.0.0", type: "Helm" },
+        ],
+      }),
+    )
+    expect(label).toBe("chart grafana")
+  })
+
+  test("falls back to the path when there is no chart", () => {
+    const label = sourceDetailLabel(
+      entry({
+        id: "0",
+        revision: FULL_SHA,
+        sources: [
+          {
+            repoURL: "https://example.com/a.git",
+            path: "apps/api",
+            targetRevision: "main",
+            type: "Kustomize",
+          },
+        ],
+      }),
+    )
+    expect(label).toBe("apps/api")
+  })
+
+  test("is undefined with no source recorded", () => {
+    expect(sourceDetailLabel(entry({ id: "0", revision: FULL_SHA, sources: [] }))).toBeUndefined()
   })
 })
 

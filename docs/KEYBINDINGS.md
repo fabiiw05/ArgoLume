@@ -7,14 +7,15 @@ the app to see the active bindings.
 
 Active on the list and detail screens.
 
-| Keys     | Action     | Description              |
-| -------- | ---------- | ------------------------ |
-| `ctrl+c` | `quit`     | Exit ArgoLume            |
-| `?`      | `help`     | Show help                |
-| `c`      | `contexts` | Switch context           |
-| `t`      | `themes`   | Change theme             |
-| `ctrl+r` | `reload`   | Reload data from Argo CD |
-| `ctrl+k` | `palette`  | Open command palette     |
+| Keys     | Action     | Description                                                               |
+| -------- | ---------- | ------------------------------------------------------------------------- |
+| `ctrl+c` | `quit`     | Exit ArgoLume                                                             |
+| `?`      | `help`     | Show help                                                                 |
+| `c`      | `contexts` | Switch context                                                            |
+| `t`      | `themes`   | Change theme                                                              |
+| `ctrl+r` | `reload`   | Reload data from Argo CD                                                  |
+| `ctrl+k` | `palette`  | Open command palette                                                      |
+| `v`      | `views`    | Switch view (Applications/ApplicationSets/Projects/Clusters/Repositories) |
 
 ## List
 
@@ -43,6 +44,7 @@ Active on the list and detail screens.
 | `space`, `x`          | `toggleSelect`   | Toggle selection of this application |
 | `ctrl+a`              | `selectAll`      | Select all visible applications      |
 | `X`                   | `clearSelection` | Clear selection                      |
+| `a`                   | `toggleAutoSync` | Enable or disable auto-sync          |
 
 Sync, refresh and hard refresh always ask for confirmation first, and are unavailable in read-only
 contexts. See [Operations](#operations). `s`/`S` act on the current multi-selection when one exists,
@@ -50,35 +52,71 @@ otherwise on the cursor row.
 
 ## Detail
 
-| Keys                    | Action        | Description            |
-| ----------------------- | ------------- | ---------------------- |
-| `j`, `down`             | `scrollDown`  | Scroll down            |
-| `k`, `up`               | `scrollUp`    | Scroll up              |
-| `g g`, `home`           | `top`         | Go to top              |
-| `G`, `end`              | `bottom`      | Go to bottom           |
-| `ctrl+d`, `pagedown`    | `pageDown`    | Page down              |
-| `ctrl+u`, `pageup`      | `pageUp`      | Page up                |
-| `o`                     | `openBrowser` | Open in Argo CD Web UI |
-| `esc`, `q`, `h`, `left` | `back`        | Back to list           |
-| `s`                     | `sync`        | Sync application       |
-| `S`                     | `syncOptions` | Sync with options      |
-| `r`                     | `refresh`     | Refresh application    |
-| `R`                     | `hardRefresh` | Hard refresh           |
+| Keys                    | Action           | Description                                               |
+| ----------------------- | ---------------- | --------------------------------------------------------- |
+| `j`, `down`             | `scrollDown`     | Scroll down                                               |
+| `k`, `up`               | `scrollUp`       | Scroll up                                                 |
+| `g g`, `home`           | `top`            | Go to top                                                 |
+| `G`, `end`              | `bottom`         | Go to bottom                                              |
+| `ctrl+d`, `pagedown`    | `pageDown`       | Page down                                                 |
+| `ctrl+u`, `pageup`      | `pageUp`         | Page up                                                   |
+| `o`                     | `openBrowser`    | Open in Argo CD Web UI                                    |
+| `esc`, `q`, `h`, `left` | `back`           | Back to list                                              |
+| `s`                     | `sync`           | Sync application (or the Resources tab selection, if any) |
+| `S`                     | `syncOptions`    | Sync with options                                         |
+| `r`                     | `refresh`        | Refresh application                                       |
+| `R`                     | `hardRefresh`    | Hard refresh                                              |
+| `b`                     | `rollback`       | Roll back to a previous revision                          |
+| `a`                     | `toggleAutoSync` | Enable or disable auto-sync                               |
 
 ### Detail tabs
 
-| Keys        | Action                       | Description                   |
-| ----------- | ---------------------------- | ----------------------------- |
-| `tab`       | `nextTab`                    | Next tab                      |
-| `shift+tab` | `prevTab`                    | Previous tab                  |
-| `1` … `7`   | `tabOverview` … `tabHistory` | Jump to a tab                 |
-| `enter`     | `toggleExpand`               | Expand or collapse a resource |
-| `space`     | `toggleExpand`               | Expand or collapse a resource |
-| `F`         | `toggleFollow`               | Toggle log follow mode        |
-| `m`         | `toggleMask`                 | Toggle masking of Secret data |
+| Keys        | Action                       | Description                                       |
+| ----------- | ---------------------------- | ------------------------------------------------- |
+| `tab`       | `nextTab`                    | Next tab                                          |
+| `shift+tab` | `prevTab`                    | Previous tab                                      |
+| `1` … `7`   | `tabOverview` … `tabHistory` | Jump to a tab                                     |
+| `enter`     | `toggleExpand`               | Expand or collapse a resource                     |
+| `space`     | `toggleExpand`               | Expand or collapse a resource                     |
+| `F`         | `toggleFollow`               | Toggle log follow mode                            |
+| `m`         | `toggleMask`                 | Toggle masking of Secret data                     |
+| `x`         | `toggleSelect`               | Toggle selection of this resource (Resources tab) |
+| `X`         | `clearSelection`             | Clear the resource selection                      |
 
 Tabs are Overview (`1`), Resources (`2`), Diff (`3`), Manifest (`4`), Logs (`5`), Events (`6`) and
 History (`7`). Each tab loads its data only when it is opened.
+
+## ApplicationSets / Projects / Clusters / Repositories
+
+Four read-only screens, reached with `v` (see [Views](#views)), each answering a question the
+application list cannot: which generators and owned applications an ApplicationSet has, why a sync is or
+is not permitted for a project (destinations, source repos, role policies), whether a cluster is reachable
+and which namespaces it is scoped to, and whether a repository has credentials configured (never the
+credential itself).
+
+| Keys                    | Action     | Description                   |
+| ----------------------- | ---------- | ----------------------------- |
+| `j`, `down`             | `moveDown` | Move down                     |
+| `k`, `up`               | `moveUp`   | Move up                       |
+| `g g`, `home`           | `top`      | Go to top                     |
+| `G`, `end`              | `bottom`   | Go to bottom                  |
+| `ctrl+d`, `pagedown`    | `pageDown` | Page down                     |
+| `ctrl+u`, `pageup`      | `pageUp`   | Page up                       |
+| `esc`, `q`, `h`, `left` | `back`     | Back to the applications list |
+
+A terminal wide enough to show a preview panel shows the full detail of the selected row (owned
+applications and conditions; destinations, source repos and role policies; or namespaces and the
+connection message) next to the list, same as the application list's preview.
+
+A permission error (403) from any of these four endpoints is shown as a clear "Permission denied"
+message, the same generic error rendering used everywhere else — not a broken screen or an empty list
+that looks like there is nothing there.
+
+## Views
+
+`v` works from any screen and opens a dialog listing all five views (Applications, ApplicationSets,
+Projects, Clusters, Repositories). `Enter` jumps to the selected one; `Esc` closes without changing the
+screen. It uses the same [Dialog](#dialog) keys.
 
 ## Operations
 
@@ -107,6 +145,29 @@ application instead of the cursor row.
   [Configuration](CONFIGURATION.md)). One failure does not stop the rest, and the outcome is reported as
   a single summary of what succeeded and what failed.
 
+### Selective sync
+
+On the Resources tab, `x` selects the resource under the cursor for the next sync; `X` clears the
+selection. Only resources Argo CD actually tracks sync for (`status.resources[]`) can be selected
+individually — selecting a Pod or other live child selects its managed parent (e.g. a Deployment)
+instead, with a message explaining the substitution. With a non-empty selection, `s` opens a
+confirmation that lists exactly which resources are included and syncs only those, instead of the whole
+application.
+
+### Rollback
+
+`b` rolls an application back to a previous sync revision (`POST …/rollback`), confirmed with the
+target and currently-deployed revision shown side by side and the application name typed — in every
+context, not only production, since this is the most destructive action available. Argo CD does not
+reject a rollback when auto-sync is enabled; the controller just re-syncs forward again right after, so
+`b` refuses and explains instead of opening the dialog in that case.
+
+### Auto-sync
+
+`a` enables or disables automated sync (`PUT …/spec`), with `prune` and `selfHeal` as its own toggles
+when enabling. The confirmation states what changes going forward: with Self Heal on, Argo CD reverts
+manual changes to match Git; with Prune on, resources removed from Git are deleted automatically.
+
 ## Command palette
 
 `Ctrl+K` lists everything you can do on the current screen, with the key for each, and filters as you
@@ -118,7 +179,7 @@ listed with the reason instead of being hidden, and do nothing when run.
 
 ## Dialog
 
-Help, context switcher, theme picker and confirmation dialogs.
+Help, context switcher, theme picker, view switcher and confirmation dialogs.
 
 | Keys                  | Action     | Description |
 | --------------------- | ---------- | ----------- |
@@ -141,20 +202,22 @@ backspace reach its search box.
 
 ## Input
 
-While typing a filter.
+While typing a filter, typing a confirmation name into a dialog, or entering a session-login password.
+The most recently mounted text entry owns these two keys, so a password prompt opened over the
+applications screen takes them away from the filter until it closes.
 
-| Keys    | Action   | Description                 |
-| ------- | -------- | --------------------------- |
-| `enter` | `submit` | Apply                       |
-| `esc`   | `cancel` | Cancel and clear the filter |
+| Keys    | Action   | Description                                                |
+| ------- | -------- | ---------------------------------------------------------- |
+| `enter` | `submit` | Apply (sign in, for the password prompt)                   |
+| `esc`   | `cancel` | Cancel (clears the filter, or cancels the password prompt) |
 
 ## Scope rules
 
 - Text input focused: only `input` bindings apply; other keys go to the input.
 - Command palette open: only `palette` bindings apply; every other key goes into its search box.
 - Any other dialog open: only `dialog` bindings apply.
-- Otherwise: the screen scope (`list` or `detail`), then `global`. The screen scope wins when both bind
-  the same key.
+- Otherwise: the screen scope (`list`, `detail` or `entities` for the ApplicationSets/Projects/Clusters/
+  Repositories screens), then `global`. The screen scope wins when both bind the same key.
 - `Ctrl+C` always exits and cannot be rebound.
 
 ## Key syntax

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
+import type { AutoSyncCommands } from "../../commands/auto-sync.tsx"
 import { canMutate } from "../../commands/guard.ts"
 import { applicationWebUrl } from "../../commands/open-browser.ts"
 import type { SyncCommands } from "../../commands/sync.tsx"
@@ -25,6 +26,7 @@ interface Props {
   connection: ConnectionStatus | undefined
   now: number
   syncCommands: SyncCommands
+  autoSyncCommands: AutoSyncCommands
 }
 
 /** Derives the visible list; exported for tests. */
@@ -37,7 +39,15 @@ export function visibleApplications(
   return sortApplications(filterApplications(filterApplications(apps, quickQuery), query), sort)
 }
 
-export function ApplicationsScreen({ layout, width, apps, connection, now, syncCommands }: Props) {
+export function ApplicationsScreen({
+  layout,
+  width,
+  apps,
+  connection,
+  now,
+  syncCommands,
+  autoSyncCommands,
+}: Props) {
   const { colors, icons } = useTheme()
   const services = useServices()
   const context = useActiveContext()
@@ -145,6 +155,10 @@ export function ApplicationsScreen({ layout, width, apps, connection, now, syncC
     },
     selectAll: () => actions.selectAll(list.map((a) => a.key)),
     clearSelection: () => actions.clearSelection(),
+    toggleAutoSync: {
+      run: () => selected && autoSyncCommands.requestToggleAutoSync(selected),
+      disabledReason: syncDisabledReason,
+    },
   })
   useKeyScope("input", {
     submit: () => actions.commitFilter(),

@@ -1,7 +1,7 @@
 import { useCallback, useEffect } from "react"
 import { describeError } from "../api/errors.ts"
 import type { Application, OperationPhase } from "../domain/application.ts"
-import type { RefreshMode, SyncRequest } from "../domain/resource.ts"
+import type { RefreshMode, ResourceRef, SyncRequest } from "../domain/resource.ts"
 import { useOperationQuery, useRefreshMutation, useSyncMutation } from "../hooks/queries.ts"
 import { useActions, useActiveContext, useAppStore, useServices } from "../hooks/services.tsx"
 import { redact } from "../utils/redact.ts"
@@ -34,7 +34,8 @@ function isTerminalPhase(phase: OperationPhase | undefined): boolean {
  * per-call `onSuccess`/`onError` never fire once its observer unsubscribes.
  */
 export interface SyncCommands {
-  requestSync(app: Application, options?: { withOptions?: boolean }): void
+  /** `resources` requests a selective sync (opens the dialog in its own mode, listing exactly those resources). */
+  requestSync(app: Application, options?: { withOptions?: boolean; resources?: ResourceRef[] }): void
   requestRefresh(app: Application, mode: RefreshMode): void
   confirmSync(app: Application, request: SyncRequest): void
   confirmHardRefresh(app: Application): void
@@ -76,7 +77,8 @@ export function useSyncCommands(contextName: string): SyncCommands {
       actions.setOverlay({
         kind: "sync",
         appKey: app.key,
-        mode: options?.withOptions ? "syncOptions" : "sync",
+        mode: options?.resources ? "selectiveSync" : options?.withOptions ? "syncOptions" : "sync",
+        resources: options?.resources,
       })
     },
     [context, actions, blockedMessage],

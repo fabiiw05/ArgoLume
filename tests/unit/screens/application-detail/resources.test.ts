@@ -1,10 +1,14 @@
 import { describe, expect, test } from "bun:test"
+import type { ApplicationResourceStatus } from "../../../../src/domain/application.ts"
 import type { ResourceNode } from "../../../../src/domain/resource.ts"
 import { buildResourceTree, flattenResourceTree, resourceKey } from "../../../../src/domain/resource-tree.ts"
 import {
   defaultExpanded,
   descendantCountMap,
+  managedResourceKeySet,
   moveResourceSelection,
+  resolveSelectableResource,
+  resourcesFromSelection,
   resourceTreeLines,
   treeGuides,
 } from "../../../../src/screens/application-detail/resources.ts"
@@ -134,6 +138,58 @@ describe("moveResourceSelection", () => {
 
   test("returns undefined for an empty row list", () => {
     expect(moveResourceSelection([], undefined, 1)).toBeUndefined()
+  })
+})
+
+describe("selective sync: managedResourceKeySet / resolveSelectableResource / resourcesFromSelection", () => {
+  const statuses: ApplicationResourceStatus[] = [
+    {
+      kind: "Deployment",
+      namespace: "ns",
+      name: "api",
+      syncStatus: "Synced",
+      hook: false,
+      requiresPruning: false,
+    },
+    {
+      kind: "Service",
+      namespace: "ns",
+      name: "api",
+      syncStatus: "Synced",
+      hook: false,
+      requiresPruning: false,
+    },
+  ]
+  const managedKeys = managedResourceKeySet(statuses)
+  const rows = flattenResourceTree(forest, new Set([resourceKey(deploy), resourceKey(rs)]))
+
+  test("a managed resource (Deployment) resolves to itself", () => {
+    const resolved = resolveSelectableResource(rows, managedKeys, resourceKey(deploy))
+    expect(resolved).toEqual({
+      ref: { group: undefined, kind: "Deployment", name: "api", namespace: "ns" },
+      key: resourceKey(deploy),
+      resolvedFromChild: false,
+    })
+  })
+
+  test("an unmanaged child (Pod) resolves to its nearest managed ancestor (Deployment, via ReplicaSet)", () => {
+    const resolved = resolveSelectableResource(rows, managedKeys, resourceKey(podA))
+    expect(resolved?.key).toBe(resourceKey(deploy))
+    expect(resolved?.resolvedFromChild).toBe(true)
+  })
+
+  test("a resource with no managed ancestor at all is unresolvable", () => {
+    const isolated = node({ kind: "Lease", name: "lock", uid: "lease-1" })
+    const isolatedRows = flattenResourceTree(buildResourceTree([isolated]), new Set())
+    expect(resolveSelectableResource(isolatedRows, managedKeys, resourceKey(isolated))).toBeUndefined()
+  })
+
+  test("resourcesFromSelection maps selected keys back to ResourceRefs, in selection order", () => {
+    const selection = new Set([resourceKey(deploy), resourceKey(svc)])
+    expect(resourcesFromSelection(rows, selection)).toEqual([
+      { group: undefined, kind: "Deployment", name: "api", namespace: "ns" },
+      { group: undefined, kind: "Service", name: "api", namespace: "ns" },
+    ])
   })
 })
 

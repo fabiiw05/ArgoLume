@@ -51,6 +51,7 @@ Unknown keys are errors at every level.
 | `name`         | string, required |                     | Unique. Letters, digits, `.`, `_`, `-`; must start with a letter or digit                                          |
 | `server`       | string, required |                     | Server URL, optionally with a root path. `https://` is assumed without a scheme                                    |
 | `tokenEnv`     | string           | `ARGOCD_AUTH_TOKEN` | Name of the environment variable holding the API token. If it is empty or unset, requests are sent without a token |
+| `credentials`  | object           | unset               | Alternative credential source — see [Credential sources](#credential-sources). Mutually exclusive with `tokenEnv`  |
 | `readOnly`     | boolean          | `false`             | Block state-changing requests. `--readonly` forces this for all contexts                                           |
 | `production`   | boolean          | `false`             | Show the production badge and color                                                                                |
 | `insecure`     | boolean          | `false`             | Disable TLS certificate verification; trusted test environments only                                               |
@@ -69,6 +70,82 @@ contexts:
     projects: [platform]
     timeout: 30s
 ```
+
+### Credential sources
+
+Every context picks exactly one credential source. The default is `tokenEnv` (a plain environment
+variable); `credentials` configures one of the alternatives below instead. Setting both `tokenEnv` and
+`credentials` on the same context is a configuration error, not a precedence rule — remove one.
+
+| `credentials.type` | Fields                      | Use when                                                              |
+| ------------------ | --------------------------- | --------------------------------------------------------------------- |
+| _(unset)_          | top-level `tokenEnv`        | You already have an Argo CD API token in an environment variable      |
+| `cliContext`       | `cliContext`, `configPath?` | You already use the `argocd` CLI (plain login **or** SSO)             |
+| `session`          | `username`, `passwordEnv?`  | Instances without API tokens; you log in with a username and password |
+| `command`          | `command`, `timeout?`       | The token lives in a password manager or secret store with a CLI      |
+
+#### `cliContext` — import from the argocd CLI (also how SSO is picked up)
+
+Reads the token the official `argocd` CLI already wrote to its own config file
+(`~/.config/argocd/config` by default; override with `configPath`). This is opt-in: ArgoLume never reads
+that file unless a context asks for it.
+
+```yaml
+contexts:
+  - name: sso-prod
+    server: https://argocd.example.com
+    credentials:
+      type: cliContext
+      cliContext: argocd.example.com # the context name from `argocd context`
+```
+
+For an SSO instance, run `argocd login argocd.example.com --sso` once (and again whenever the token
+expires — ArgoLume does not perform the OIDC flow itself); ArgoLume then picks up the resulting token on
+the next request. Nothing from the CLI config is copied into ArgoLume's own config or state: it is
+re-read from disk on every call, so a CLI re-login is picked up automatically without restarting
+ArgoLume.
+
+#### `session` — username and password
+
+Calls `POST /api/v1/session` for instances without API tokens. The password is never accepted in
+`config.yaml` or on the command line (`--password` is rejected); set `passwordEnv` to an environment
+variable, or omit it to be prompted interactively instead. The resulting token is kept in memory only,
+for roughly its own lifetime (read from the token's `exp` claim), and is never written to disk.
+
+```yaml
+contexts:
+  - name: legacy
+    server: https://argocd-legacy.example.com
+    credentials:
+      type: session
+      username: admin
+      passwordEnv: ARGOCD_LEGACY_PASSWORD
+```
+
+Omitting `passwordEnv` shows a password prompt the first time the context needs a token (at startup for
+the initial context, or on switching to it). The prompt is masked (dots, not the typed characters) and is
+shared by every request waiting on it, so it appears once, not once per in-flight request. Esc cancels
+without retrying in a loop — the context shows an "authentication cancelled" error with a hint to press
+`Ctrl+R` to try again; a wrong password surfaces the server's rejection the same way and can be retried
+with `Ctrl+R` too, without restarting ArgoLume.
+
+#### `command` — an external credential command
+
+Runs an argv array (never a shell string, so there is no shell-injection surface) and treats its trimmed
+stdout as the token. The command's own output is never shown in an error; a failure only names the
+context and the command that was run.
+
+```yaml
+contexts:
+  - name: vault-backed
+    server: https://argocd.example.com
+    credentials:
+      type: command
+      command: [op, read, "op://vault/argocd/token"]
+      timeout: 10s
+```
+
+The command only runs again after an authentication failure, not on every request.
 
 ### API requests
 
@@ -144,6 +221,16 @@ A schema error:
 ✖ Invalid configuration in /home/me/.config/argolume/config.yaml
 
   • refresh.interval — refresh.interval must be at least 2s to avoid overloading Argo CD
+
+See docs/CONFIGURATION.md for the full reference.
+```
+
+A context with two credential sources:
+
+```text
+✖ Invalid configuration in /home/me/.config/argolume/config.yaml
+
+  • contexts[0].credentials — tokenEnv and credentials are mutually exclusive for context "prod" — remove one
 
 See docs/CONFIGURATION.md for the full reference.
 ```

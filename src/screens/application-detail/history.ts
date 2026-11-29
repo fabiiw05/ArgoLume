@@ -16,6 +16,19 @@ export function shortRevision(revision: string): string {
   return FULL_SHA.test(revision) ? revision.slice(0, 7) : revision
 }
 
+/** `<timestamp> (<age> ago)`, or `undefined` when the entry has no `deployedAt` — the "Deployed" line's own format. */
+export function deployedAtLabel(entry: RevisionHistoryEntry, now = Date.now()): string | undefined {
+  if (!entry.deployedAt) return undefined
+  return `${formatTimestamp(entry.deployedAt)} (${formatAge(entry.deployedAt, now)} ago)`
+}
+
+/** `chart <name>`, the source path, or `undefined` when the entry has no recorded source. */
+export function sourceDetailLabel(entry: RevisionHistoryEntry): string | undefined {
+  const source = entry.sources[0]
+  if (!source) return undefined
+  return source.chart ? `chart ${source.chart}` : source.path
+}
+
 function durationLabel(startedAt: string | undefined, deployedAt: string | undefined): string | undefined {
   if (!startedAt || !deployedAt) return undefined
   const start = Date.parse(startedAt)
@@ -61,10 +74,7 @@ export function historyLines(
       const duration = durationLabel(entry.deployStartedAt, entry.deployedAt)
       lines.push(
         clip([
-          {
-            text: `  Deployed  ${formatTimestamp(entry.deployedAt)} (${formatAge(entry.deployedAt, now)} ago)`,
-            fg: "muted",
-          },
+          { text: `  Deployed  ${deployedAtLabel(entry, now)}`, fg: "muted" },
           ...(duration ? [{ text: `  took ${duration}`, fg: "muted" as const }] : []),
         ]),
       )

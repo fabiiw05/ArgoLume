@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, test } from "bun:test"
+import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test"
 import { ArgoHttpClient } from "../../src/api/client.ts"
 import type { ArgoApiError } from "../../src/api/errors.ts"
 import { EnvTokenProvider } from "../../src/auth/credentials.ts"
@@ -31,7 +31,7 @@ function registry() {
 beforeEach(() => {
   for (const s of [dev, prod]) {
     s.requests.length = 0
-    Object.assign(s.state, { failNext: 0, failStatus: 503, delayMs: 0 })
+    Object.assign(s.state, { failNext: 0, failStatus: 503, delayMs: 0, failAuthNext: 0 })
   }
 })
 
@@ -82,6 +82,91 @@ describe("sync and refresh", () => {
     const error = (await syncApplication(client, { name: "x" }, {}).catch((e) => e)) as ArgoApiError
     expect(error.kind).toBe("read-only")
     expect(prod.requests).toHaveLength(0)
+  })
+})
+
+describe("rollback", () => {
+  test("posts the integer history id, prune and dryRun to the rollback endpoint", async () => {
+    const r = registry()
+    const app = dev.apps[0]
+    const name = app?.metadata.name ?? ""
+    const entryId = String(app?.status?.history?.[0]?.id ?? "0")
+    await r
+      .dataSource("dev")
+      .rollbackApplication({ name, namespace: "argocd" }, { id: entryId, prune: true, dryRun: false })
+    const req = dev.requests.at(-1)
+    expect(req?.method).toBe("POST")
+    expect(req?.path).toBe(`/api/v1/applications/${name}/rollback`)
+    expect(req?.body).toEqual({ id: Number(entryId), prune: true, dryRun: false, appNamespace: "argocd" })
+  })
+
+  test("read-only contexts never reach the server for a rollback", async () => {
+    const client = new ArgoHttpClient({
+      contextName: "prod",
+      server: prod.url,
+      credentials: new EnvTokenProvider("ARGOCD_PROD_TOKEN", env),
+      readOnly: true,
+    })
+    const { rollbackApplication } = await import("../../src/api/operations.ts")
+    const error = (await rollbackApplication(client, { name: "x" }, { id: "0" }).catch(
+      (e) => e,
+    )) as ArgoApiError
+    expect(error.kind).toBe("read-only")
+    expect(prod.requests).toHaveLength(0)
+  })
+})
+
+describe("auto-sync spec update", () => {
+  test("reads the current application, then PUTs its spec back with syncPolicy.automated set", async () => {
+    const r = registry()
+    const name = dev.apps[0]?.metadata.name ?? ""
+    await r
+      .dataSource("dev")
+      .setAutoSync({ name, namespace: "argocd" }, { enabled: true, prune: true, selfHeal: false })
+
+    const getReq = dev.requests.at(-2)
+    expect(getReq?.method).toBe("GET")
+    expect(getReq?.path).toBe(`/api/v1/applications/${name}`)
+
+    const putReq = dev.requests.at(-1)
+    expect(putReq?.method).toBe("PUT")
+    expect(putReq?.path).toBe(`/api/v1/applications/${name}/spec`)
+    expect(putReq?.search).toContain("appNamespace=argocd")
+    const body = putReq?.body as { syncPolicy?: { automated?: unknown } }
+    expect(body.syncPolicy?.automated).toEqual({ enabled: true, prune: true, selfHeal: false })
+  })
+
+  test("read-only contexts never reach the server for the spec write", async () => {
+    const client = new ArgoHttpClient({
+      contextName: "prod",
+      server: prod.url,
+      credentials: new EnvTokenProvider("ARGOCD_PROD_TOKEN", env),
+      readOnly: true,
+    })
+    const { setAutoSync } = await import("../../src/api/operations.ts")
+    const name = prod.apps[0]?.metadata.name ?? ""
+    const error = (await setAutoSync(client, { name }, { enabled: true }).catch((e) => e)) as ArgoApiError
+    expect(error.kind).toBe("read-only")
+    // The GET this needs to preserve the rest of the spec is a read, allowed through like any other;
+    // only the write (PUT) is blocked.
+    expect(prod.requests).toHaveLength(1)
+    expect(prod.requests[0]?.method).toBe("GET")
+  })
+})
+
+describe("401 retry after invalidating a stale token", () => {
+  test("one 401 is recovered from by invalidating and retrying once; the mutation applies exactly once", async () => {
+    dev.state.failAuthNext = 1
+    const invalidate = mock(() => {})
+    const credentials = { source: "test", getToken: async () => DEV_TOKEN, invalidate }
+    const client = new ArgoHttpClient({ contextName: "dev", server: dev.url, credentials, readOnly: false })
+    const name = dev.apps[0]?.metadata.name ?? ""
+    const { syncApplication } = await import("../../src/api/operations.ts")
+    const app = await syncApplication(client, { name, namespace: "argocd" }, { revision: "main" })
+    expect(app.name).toBe(name)
+    expect(invalidate).toHaveBeenCalledTimes(1)
+    const syncRequests = dev.requests.filter((r) => r.path === `/api/v1/applications/${name}/sync`)
+    expect(syncRequests).toHaveLength(2) // the failed attempt, then the retry
   })
 })
 

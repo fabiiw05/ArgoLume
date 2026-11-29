@@ -6,24 +6,40 @@ import type {
   WatchApplicationsOptions,
 } from "../api/data-source.ts"
 import { ArgoApiError } from "../api/errors.ts"
-import { toApplication, toArgoEvent, toManagedResource, toResourceNode } from "../api/mappers.ts"
+import {
+  toApplication,
+  toApplicationSet,
+  toArgoEvent,
+  toCluster,
+  toManagedResource,
+  toProject,
+  toRepository,
+  toResourceNode,
+} from "../api/mappers.ts"
 import type { ApiApplication } from "../api/schemas.ts"
 import type { Application, ArgoVersion } from "../domain/application.ts"
+import type { ApplicationSet, Cluster, Project, Repository } from "../domain/entities.ts"
 import type {
   ArgoEvent,
+  AutoSyncUpdate,
   LogEntry,
   LogQuery,
   ManagedResource,
   RefreshMode,
+  RollbackRequest,
   SyncRequest,
 } from "../domain/resource.ts"
 import { buildResourceTree, type ResourceTreeNode } from "../domain/resource-tree.ts"
 import {
   createRng,
+  generateApplicationSets,
   generateApplications,
+  generateClusters,
   generateEvents,
   generateLogLines,
   generateManagedResources,
+  generateProjects,
+  generateRepositories,
   generateResourceTree,
 } from "./generator.ts"
 
@@ -81,6 +97,7 @@ export class MockArgoDataSource implements ArgoDataSource {
   private readonly failure?: MockFailure
   private readonly latencyMs: number
   private readonly seed: number
+  private readonly environment: string
   private readonly rng: () => number
   private readonly pendingOps = new Map<string, { ticks: number; outcome: "Succeeded" | "Failed" }>()
   private readonly resourceTrees = new Map<string, ResourceTreeNode[]>()
@@ -92,6 +109,7 @@ export class MockArgoDataSource implements ArgoDataSource {
     this.failure = options.failure
     this.latencyMs = options.latencyMs ?? 120
     this.seed = options.seed
+    this.environment = options.environment
     this.rng = createRng(options.seed + 7)
     this.apps = generateApplications({
       count: options.count,
@@ -253,6 +271,55 @@ export class MockArgoDataSource implements ArgoDataSource {
     return toApplication(structuredClone(app))
   }
 
+  async rollbackApplication(
+    ref: ApplicationRef,
+    request: RollbackRequest,
+    signal?: AbortSignal,
+  ): Promise<Application> {
+    this.assertWritable("rollback")
+    await this.simulate(signal)
+    const app = this.findApp(ref)
+    app.status ??= {}
+    const status = app.status
+    const entry = (status.history ?? []).find((h) => String(h.id ?? "") === request.id)
+    if (!entry)
+      throw new ArgoApiError("not-found", `history entry "${request.id}" not found`, { status: 404 })
+    const revision = entry.revision || entry.revisions?.[0] || "HEAD"
+    status.operationState = {
+      phase: "Running",
+      message: `waiting for healthy state of apps/Deployment/${app.metadata.name}`,
+      startedAt: new Date().toISOString(),
+      operation: {
+        initiatedBy: { username: "demo" },
+        sync: { revision, prune: request.prune, dryRun: request.dryRun },
+      },
+      syncResult: { revision },
+    }
+    status.health = { status: "Progressing" }
+    status.sync = { ...status.sync, status: "Synced", revision }
+    this.pendingOps.set(app.metadata.name, { ticks: 0, outcome: "Succeeded" })
+    return toApplication(structuredClone(app))
+  }
+
+  async setAutoSync(ref: ApplicationRef, update: AutoSyncUpdate, signal?: AbortSignal): Promise<Application> {
+    this.assertWritable("update auto-sync policy")
+    await this.simulate(signal)
+    const app = this.findApp(ref)
+    app.spec ??= {}
+    const syncPolicy = { ...app.spec.syncPolicy }
+    if (update.enabled) {
+      syncPolicy.automated = {
+        enabled: true,
+        prune: update.prune ?? false,
+        selfHeal: update.selfHeal ?? false,
+      }
+    } else {
+      delete syncPolicy.automated
+    }
+    app.spec.syncPolicy = syncPolicy
+    return toApplication(structuredClone(app))
+  }
+
   async getResourceTree(ref: ApplicationRef, signal?: AbortSignal): Promise<ResourceTreeNode[]> {
     await this.simulate(signal)
     const app = this.findApp(ref)
@@ -344,5 +411,25 @@ export class MockArgoDataSource implements ArgoDataSource {
       }
       signal?.addEventListener("abort", () => resolve(), { once: true })
     })
+  }
+
+  async listApplicationSets(signal?: AbortSignal): Promise<ApplicationSet[]> {
+    await this.simulate(signal)
+    return generateApplicationSets(this.apps, this.environment).map(toApplicationSet)
+  }
+
+  async listProjects(signal?: AbortSignal): Promise<Project[]> {
+    await this.simulate(signal)
+    return generateProjects(this.environment).map(toProject)
+  }
+
+  async listClusters(signal?: AbortSignal): Promise<Cluster[]> {
+    await this.simulate(signal)
+    return generateClusters(this.environment).map(toCluster)
+  }
+
+  async listRepositories(signal?: AbortSignal): Promise<Repository[]> {
+    await this.simulate(signal)
+    return generateRepositories().map(toRepository)
   }
 }

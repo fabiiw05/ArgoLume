@@ -121,6 +121,29 @@ user-facing `hint`. Messages are passed through `redact()` at construction. Scre
 
 Startup errors (`ConfigError`, `CliUsageError`) are printed as plain text before the renderer starts.
 
+## Credentials
+
+`CredentialProvider` (`src/auth/`) is the only seam that touches a secret, and a context names exactly one
+source — `tokenEnv`, or a `credentials: { type: cliContext | session | command }` block. Two sources on one
+context is a configuration error rather than a precedence rule.
+
+- `cliContext` reads `~/.config/argocd/config` on every `getToken()`, so an `argocd login --sso` is picked
+  up without extra plumbing. Nothing from that file is ever copied into ArgoLume's config or state.
+- `session` logs in with `POST /api/v1/session`, caching the token until shortly before its JWT `exp`. The
+  password comes from `passwordEnv` or an interactive masked prompt, never from config or a CLI argument.
+  The provider is single-flight, so concurrent queries produce one login and one prompt.
+- `command` runs an argv array (never a shell string, so there is no injection surface) with a timeout,
+  and reports a failure without echoing the command's output.
+
+`invalidate?()` lets a caching provider drop a rejected token: on a 401 the client calls it and retries
+once. That cannot double-apply a mutation, because a 401 is rejected at the authentication layer before
+the handler runs; a stream only retries if nothing has been yielded yet.
+
+The masked prompt keeps the typed text in local component state, registers it with `registerSecret()` and
+drops it after handing it over. It deliberately does not reuse the shared `inputMode` flag, which also
+drives the applications screen's filter input, and it does not rely on colour for masking: `captureCharFrame`
+ignores colour, so the plaintext would still be in the character grid.
+
 ## Read-only enforcement (defence in depth)
 
 1. **UI** — mutating actions in a read-only context never open a dialog; they explain why instead.
@@ -203,13 +226,13 @@ so switching is immediate; `index.tsx` also updates the renderer background. Sta
 line/column errors, plaintext-secret detection), `paths.ts` (XDG), `state.ts` (last context, theme — never
 credentials, written atomically with mode 0600). See `docs/CONFIGURATION.md`.
 
-## Extension points for later phases
+## Extension points
 
-| Feature                                 | Where it plugs in                                                                                                                    |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Rollback / selective sync               | `src/api/operations.ts` (`SyncRequest.resources` is already carried through) + a command in `src/commands/` calling `assertWritable` |
-| More detail tabs                        | a pure `Segments[]` builder in `src/screens/application-detail/` plus an entry in `tabs.ts`                                          |
-| Other resources (Projects, Clusters, …) | new endpoint module + domain type + screen; `Screen` union in the store                                                              |
-| Command palette                         | an action registry shared with `useKeyScope` handlers                                                                                |
-| SSO / CLI import / credential command   | new `CredentialProvider` implementations in `src/auth/`                                                                              |
-| Watch API                               | alternative to `refetchInterval` in `src/hooks/queries.ts` behind `refresh.strategy`                                                 |
+| Feature                       | Where it plugs in                                                                                                                                                                           |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Another write operation       | an endpoint in `src/api/operations.ts`, an `ArgoDataSource` method, a mutation hook, and a command in `src/commands/` calling `assertWritable`; reuse the dialog chain in `sync-dialog.tsx` |
+| Another detail tab            | a pure `Segments[]` builder in `src/screens/application-detail/` plus an entry in `tabs.ts`                                                                                                 |
+| Another entity screen         | endpoint module + domain type in `entities.ts` + a `GenericTable` screen + a `Screen` variant and an entry in the view switcher                                                             |
+| Another action in the palette | nothing: give the binding metadata in `src/keybindings/actions.ts` and the registry lists and runs it                                                                                       |
+| Another credential source     | a `CredentialProvider` in `src/auth/` plus a variant of the `credentials` union in `src/config/schema.ts`                                                                                   |
+| A new entity's bulk operation | `mapWithConcurrency` (`src/commands/concurrency.ts`) with `operations.maxConcurrency`                                                                                                       |

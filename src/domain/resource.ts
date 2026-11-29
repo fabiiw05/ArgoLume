@@ -85,6 +85,19 @@ export interface SyncRequest {
   appNamespace?: string
 }
 
+export interface RollbackRequest {
+  /** `RevisionHistoryEntry.id`; sent to the API as an integer. */
+  id: string
+  prune?: boolean
+  dryRun?: boolean
+}
+
+export interface AutoSyncUpdate {
+  enabled: boolean
+  prune?: boolean
+  selfHeal?: boolean
+}
+
 export interface LogQuery {
   podName?: string
   container?: string

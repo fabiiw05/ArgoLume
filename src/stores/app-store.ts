@@ -1,19 +1,28 @@
 import { createStore } from "zustand/vanilla"
+import { ArgoApiError } from "../api/errors.ts"
 import { QUICK_FILTERS, type QuickFilterId, SORT_KEYS, type SortState } from "../domain/filter.ts"
+import type { ResourceRef } from "../domain/resource.ts"
 
 export type Screen =
   | { name: "applications" }
   | { name: "application-detail"; appKey: string; appName: string; appNamespace: string }
+  | { name: "applicationsets" }
+  | { name: "projects" }
+  | { name: "clusters" }
+  | { name: "repositories" }
 
-export type SyncDialogMode = "sync" | "syncOptions" | "hardRefresh"
+export type SyncDialogMode = "sync" | "syncOptions" | "hardRefresh" | "selectiveSync"
 
 export type Overlay =
   | "help"
   | "contexts"
   | "themes"
-  | { kind: "sync"; appKey: string; mode: SyncDialogMode }
+  | "views"
+  | { kind: "sync"; appKey: string; mode: SyncDialogMode; resources?: ResourceRef[] }
   | { kind: "palette" }
   | { kind: "bulk" }
+  | { kind: "rollback"; appKey: string; entryId: string }
+  | { kind: "autoSync"; appKey: string }
   | null
 
 export interface Toast {
@@ -27,6 +36,18 @@ export interface TrackedOperation {
   appKey: string
   ref: { name: string; namespace?: string }
   startedAt: number
+}
+
+/**
+ * One password request shared by every concurrent caller for the same
+ * context — `SessionLoginCredentialProvider.getToken()` calls `getPassword()`
+ * independently for each in-flight query that finds no cached token, so
+ * several waiters can arrive before the dialog's first submit or cancel.
+ * Never carries the typed password itself, only the means to deliver it.
+ */
+export interface CredentialPromptRequest {
+  contextName: string
+  waiters: Array<{ resolve: (password: string) => void; reject: (reason: unknown) => void }>
 }
 
 export interface AppState {
@@ -54,6 +75,8 @@ export interface AppState {
   toast: Toast | undefined
   /** Sync operations currently being polled to completion, keyed by application key. */
   trackedOperations: Record<string, TrackedOperation>
+  /** The one session-login password prompt in flight, if any (FAB-38). */
+  credentialPrompt: CredentialPromptRequest | undefined
 }
 
 export interface AppActions {
@@ -61,6 +84,8 @@ export interface AppActions {
   setTheme(id: string): void
   setPreviewTheme(id: string | undefined): void
   openDetail(app: { key: string; name: string; namespace: string }): void
+  /** Switches to one of the full-screen entity list screens (or back to "applications"). */
+  setScreen(screen: Screen): void
   back(): void
   setOverlay(overlay: Overlay): void
   /** True while a text input (filter, or a confirmation dialog's typed-name field) owns the keyboard. */
@@ -86,6 +111,16 @@ export interface AppActions {
   togglePreview(): void
   notify(message: string, level?: Toast["level"]): void
   dismissToast(id: number): void
+  /**
+   * Asks the user for a session-login password. Concurrent callers for the
+   * same context share one prompt and one result; a second context replaces
+   * (and rejects) a stale prompt left over from a context switch.
+   */
+  requestCredentialPassword(contextName: string): Promise<string>
+  /** Hands the typed password to every waiter, then closes the prompt. */
+  submitCredentialPassword(password: string): void
+  /** Esc: rejects every waiter with a cancellation error and closes the prompt. */
+  cancelCredentialPrompt(): void
 }
 
 export type AppStore = ReturnType<typeof createAppStore>
@@ -109,10 +144,19 @@ export function createAppStore(initial: Partial<AppState> = {}) {
     showPreview: true,
     toast: undefined,
     trackedOperations: {},
+    credentialPrompt: undefined,
     ...initial,
 
     setContext: (name) => {
-      if (name === get().contextName) return
+      const prev = get()
+      if (name === prev.contextName) return
+      if (prev.credentialPrompt) {
+        const error = new ArgoApiError(
+          "cancelled",
+          `Authentication cancelled: switched away from context "${prev.credentialPrompt.contextName}"`,
+        )
+        for (const w of prev.credentialPrompt.waiters) w.reject(error)
+      }
       // Per-context navigation state must not leak into another instance.
       set({
         contextName: name,
@@ -122,6 +166,7 @@ export function createAppStore(initial: Partial<AppState> = {}) {
         overlay: null,
         inputMode: false,
         trackedOperations: {},
+        credentialPrompt: undefined,
       })
     },
     setTheme: (id) => set({ themeId: id, previewThemeId: undefined }),
@@ -136,6 +181,7 @@ export function createAppStore(initial: Partial<AppState> = {}) {
         },
         selection: new Set(),
       }),
+    setScreen: (screen) => set({ screen, selection: new Set() }),
     back: () => set({ screen: { name: "applications" }, selection: new Set() }),
     setOverlay: (overlay) => set({ overlay, previewThemeId: undefined }),
     setInputMode: (active) => set({ inputMode: active }),
@@ -187,5 +233,41 @@ export function createAppStore(initial: Partial<AppState> = {}) {
     togglePreview: () => set((s) => ({ showPreview: !s.showPreview })),
     notify: (message, level = "info") => set({ toast: { message, level, id: ++toastSeq } }),
     dismissToast: (id) => set((s) => (s.toast?.id === id ? { toast: undefined } : {})),
+
+    requestCredentialPassword: (contextName) =>
+      new Promise<string>((resolve, reject) => {
+        const existing = get().credentialPrompt
+        if (existing?.contextName === contextName) {
+          existing.waiters.push({ resolve, reject })
+          return
+        }
+        if (existing) {
+          const stale = new ArgoApiError(
+            "cancelled",
+            `Authentication cancelled: switched away from context "${existing.contextName}"`,
+          )
+          for (const w of existing.waiters) w.reject(stale)
+        }
+        set({ credentialPrompt: { contextName, waiters: [{ resolve, reject }] } })
+      }),
+    submitCredentialPassword: (password) =>
+      set((s) => {
+        const prompt = s.credentialPrompt
+        if (!prompt) return {}
+        for (const w of prompt.waiters) w.resolve(password)
+        return { credentialPrompt: undefined }
+      }),
+    cancelCredentialPrompt: () =>
+      set((s) => {
+        const prompt = s.credentialPrompt
+        if (!prompt) return {}
+        const error = new ArgoApiError(
+          "cancelled",
+          `Authentication cancelled for context "${prompt.contextName}"`,
+          { hint: "Press Ctrl+R to try signing in again." },
+        )
+        for (const w of prompt.waiters) w.reject(error)
+        return { credentialPrompt: undefined }
+      }),
   }))
 }

@@ -172,6 +172,14 @@ describe("activeScopes", () => {
     // inputMode still wins over the palette overlay, e.g. a future typed-confirmation step inside it.
     expect(activeScopes({ inputMode: true, overlay: { kind: "palette" }, screen })).toEqual(["input"])
   })
+
+  test("a credential prompt captures the keyboard like inputMode, without needing it set", () => {
+    const screen = { name: "applications" } as const
+    const credentialPrompt = { contextName: "prod", waiters: [] }
+    expect(activeScopes({ inputMode: false, overlay: null, screen, credentialPrompt })).toEqual(["input"])
+    expect(activeScopes({ inputMode: false, overlay: "help", screen, credentialPrompt })).toEqual(["input"])
+    expect(activeScopes({ inputMode: false, overlay: null, screen })).toEqual(["list", "global"])
+  })
 })
 
 describe("ActionRegistry", () => {

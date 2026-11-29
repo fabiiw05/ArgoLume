@@ -2,6 +2,8 @@ import { useTerminalDimensions } from "@opentui/react"
 import { type QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query"
 import { Component, type ReactNode, useEffect, useMemo, useState } from "react"
 import { describeError } from "./api/errors.ts"
+import { useAutoSyncCommands } from "./commands/auto-sync.tsx"
+import { useRollbackCommands } from "./commands/rollback.tsx"
 import { OperationTrackers, useSyncCommands } from "./commands/sync.tsx"
 import { computeLayout } from "./components/layout/compute-layout.ts"
 import { Dashboard } from "./components/layout/dashboard.tsx"
@@ -9,7 +11,16 @@ import { Footer } from "./components/layout/footer.tsx"
 import { Header } from "./components/layout/header.tsx"
 import { Line } from "./components/text/line.tsx"
 import { summarizeApplications } from "./domain/application.ts"
-import { connectionStatus, queryKeys, useApplicationsQuery, useVersionQuery } from "./hooks/queries.ts"
+import {
+  connectionStatus,
+  queryKeys,
+  useApplicationSetsQuery,
+  useApplicationsQuery,
+  useClustersQuery,
+  useProjectsQuery,
+  useRepositoriesQuery,
+  useVersionQuery,
+} from "./hooks/queries.ts"
 import {
   type AppServices,
   ServicesProvider,
@@ -21,13 +32,21 @@ import {
 } from "./hooks/services.tsx"
 import { activeScopes, KeymapProvider, useKeyScope } from "./hooks/use-keymap.tsx"
 import { ApplicationDetailScreen } from "./screens/application-detail/application-detail-screen.tsx"
+import { AutoSyncDialog } from "./screens/application-detail/auto-sync-dialog.tsx"
+import { RollbackDialog } from "./screens/application-detail/rollback-dialog.tsx"
+import { ApplicationSetsScreen } from "./screens/application-sets/application-sets-screen.tsx"
 import { ApplicationsScreen } from "./screens/applications/applications-screen.tsx"
 import { BulkDialog } from "./screens/applications/bulk-dialog.tsx"
 import { SyncDialog } from "./screens/applications/sync-dialog.tsx"
+import { ClustersScreen } from "./screens/clusters/clusters-screen.tsx"
 import { ContextSwitcher } from "./screens/contexts/context-switcher.tsx"
+import { CredentialPromptDialog } from "./screens/contexts/credential-prompt-dialog.tsx"
 import { HelpDialog } from "./screens/help/help-dialog.tsx"
 import { CommandPalette } from "./screens/palette/command-palette.tsx"
+import { ProjectsScreen } from "./screens/projects/projects-screen.tsx"
+import { RepositoriesScreen } from "./screens/repositories/repositories-screen.tsx"
 import { ThemePicker } from "./screens/settings/theme-picker.tsx"
+import { ViewSwitcher } from "./screens/views/view-switcher.tsx"
 
 /** Keeps a render-time error in one screen from taking down the whole TUI. */
 class ScreenErrorBoundary extends Component<
@@ -79,13 +98,20 @@ function ContextView({ contextName, width, height }: { contextName: string; widt
   const screen = useAppStore((s) => s.screen)
   const showPreview = useAppStore((s) => s.showPreview)
   const overlay = useAppStore((s) => s.overlay)
+  const credentialPrompt = useAppStore((s) => s.credentialPrompt)
   const now = useNow()
   // Owned here (long-lived) rather than in the dialog itself: a `useMutation`
   // instance stops delivering its per-call onSuccess/onError once its owner
   // unmounts, and confirming a sync closes the dialog as its first step.
   const syncCommands = useSyncCommands(contextName)
+  const rollbackCommands = useRollbackCommands(contextName)
+  const autoSyncCommands = useAutoSyncCommands(contextName)
   const apps = useApplicationsQuery(contextName)
   const version = useVersionQuery(contextName)
+  const applicationSets = useApplicationSetsQuery(contextName, { enabled: screen.name === "applicationsets" })
+  const projects = useProjectsQuery(contextName, { enabled: screen.name === "projects" })
+  const clusters = useClustersQuery(contextName, { enabled: screen.name === "clusters" })
+  const repositories = useRepositoriesQuery(contextName, { enabled: screen.name === "repositories" })
   const layout = computeLayout({
     width,
     height,
@@ -130,6 +156,26 @@ function ContextView({ contextName, width, height }: { contextName: string; widt
             placeholder={apps.data?.find((a) => a.key === screen.appKey)}
             now={now}
             syncCommands={syncCommands}
+            rollbackCommands={rollbackCommands}
+            autoSyncCommands={autoSyncCommands}
+          />
+        ) : screen.name === "applicationsets" ? (
+          <ApplicationSetsScreen
+            layout={layout}
+            width={width}
+            items={applicationSets.data}
+            error={applicationSets.error}
+          />
+        ) : screen.name === "projects" ? (
+          <ProjectsScreen layout={layout} width={width} items={projects.data} error={projects.error} />
+        ) : screen.name === "clusters" ? (
+          <ClustersScreen layout={layout} width={width} items={clusters.data} error={clusters.error} />
+        ) : screen.name === "repositories" ? (
+          <RepositoriesScreen
+            layout={layout}
+            width={width}
+            items={repositories.data}
+            error={repositories.error}
           />
         ) : (
           <ApplicationsScreen
@@ -139,6 +185,7 @@ function ContextView({ contextName, width, height }: { contextName: string; widt
             connection={connection}
             now={now}
             syncCommands={syncCommands}
+            autoSyncCommands={autoSyncCommands}
           />
         )}
       </ScreenErrorBoundary>
@@ -152,6 +199,7 @@ function ContextView({ contextName, width, height }: { contextName: string; widt
           context={context}
           app={apps.data?.find((a) => a.key === overlay.appKey)}
           mode={overlay.mode}
+          resources={overlay.resources}
           syncCommands={syncCommands}
         />
       ) : null}
@@ -160,6 +208,31 @@ function ContextView({ contextName, width, height }: { contextName: string; widt
       ) : null}
       {typeof overlay === "object" && overlay?.kind === "bulk" ? (
         <BulkDialog screenWidth={width} screenHeight={height} apps={apps.data} syncCommands={syncCommands} />
+      ) : null}
+      {typeof overlay === "object" && overlay?.kind === "rollback" ? (
+        <RollbackDialog
+          screenWidth={width}
+          screenHeight={height}
+          contextName={contextName}
+          context={context}
+          app={apps.data?.find((a) => a.key === overlay.appKey)}
+          entryId={overlay.entryId}
+          now={now}
+          rollbackCommands={rollbackCommands}
+        />
+      ) : null}
+      {typeof overlay === "object" && overlay?.kind === "autoSync" ? (
+        <AutoSyncDialog
+          screenWidth={width}
+          screenHeight={height}
+          contextName={contextName}
+          context={context}
+          app={apps.data?.find((a) => a.key === overlay.appKey)}
+          autoSyncCommands={autoSyncCommands}
+        />
+      ) : null}
+      {credentialPrompt && credentialPrompt.contextName === contextName ? (
+        <CredentialPromptDialog screenWidth={width} screenHeight={height} contextName={contextName} />
       ) : null}
     </box>
   )
@@ -187,6 +260,10 @@ function Root() {
       if (!contextName) return
       actions.setOverlay({ kind: "palette" })
     },
+    views: () => {
+      if (!contextName) return
+      actions.setOverlay("views")
+    },
   })
   // Fallback so "back" works even if the detail screen failed to render.
   useKeyScope("detail", { back: () => actions.back() })
@@ -205,6 +282,7 @@ function Root() {
       {overlay === "help" ? <HelpDialog screenWidth={width} screenHeight={height} /> : null}
       {overlay === "contexts" ? <ContextSwitcher screenWidth={width} screenHeight={height} /> : null}
       {overlay === "themes" ? <ThemePicker screenWidth={width} screenHeight={height} /> : null}
+      {overlay === "views" ? <ViewSwitcher screenWidth={width} screenHeight={height} /> : null}
     </box>
   )
 }

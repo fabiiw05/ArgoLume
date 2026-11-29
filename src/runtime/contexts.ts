@@ -1,7 +1,15 @@
 import { ArgoHttpClient, normalizeServerUrl } from "../api/client.ts"
 import type { ArgoDataSource } from "../api/data-source.ts"
+import { ArgoApiError } from "../api/errors.ts"
 import { HttpArgoDataSource } from "../api/http-data-source.ts"
-import { type CredentialProvider, DEFAULT_TOKEN_ENV, EnvTokenProvider } from "../auth/credentials.ts"
+import { CommandCredentialProvider } from "../auth/credential-command.ts"
+import {
+  ArgocdCliCredentialProvider,
+  type CredentialProvider,
+  DEFAULT_TOKEN_ENV,
+  EnvTokenProvider,
+} from "../auth/credentials.ts"
+import { passwordFromEnv, SessionLoginCredentialProvider } from "../auth/session-login.ts"
 import type { ArgoLumeConfig, ContextConfig } from "../config/schema.ts"
 import { MockArgoDataSource, type MockFailure } from "../mock/mock-data-source.ts"
 
@@ -28,6 +36,25 @@ export interface ContextRegistryOptions {
   version?: string
   /** Mock latency override (tests use 0). */
   mockLatencyMs?: number
+  /**
+   * Interactive password prompt for `credentials: { type: session }` contexts
+   * that omit `passwordEnv`. Set directly here when known at construction, or
+   * wired later with `setPasswordPrompt` once the store it reads exists (the
+   * CLI entry point creates the registry before the store).
+   */
+  promptPassword?: (contextName: string) => Promise<string>
+}
+
+function describeCredentialSource(cfg: ContextConfig): string {
+  if (!cfg.credentials) return `$${cfg.tokenEnv ?? DEFAULT_TOKEN_ENV}`
+  switch (cfg.credentials.type) {
+    case "cliContext":
+      return `argocd CLI context "${cfg.credentials.cliContext}"`
+    case "session":
+      return `session login as "${cfg.credentials.username}"`
+    case "command":
+      return `command (${cfg.credentials.command[0] ?? ""})`
+  }
 }
 
 interface DemoContextDef {
@@ -123,7 +150,7 @@ export class ContextRegistry {
       production: c.production,
       readOnly: c.readOnly || options.readOnlyFlag,
       insecure: c.insecure,
-      credentialSource: `$${c.tokenEnv ?? DEFAULT_TOKEN_ENV}`,
+      credentialSource: describeCredentialSource(c),
       appNamespace: c.appNamespace,
       projects: c.projects,
       demo: false,
@@ -132,6 +159,17 @@ export class ContextRegistry {
 
   list(): ContextInfo[] {
     return this.infos
+  }
+
+  /**
+   * Wires the interactive password prompt after construction, once the UI
+   * layer that can show one exists. Must be called before the first
+   * `dataSource()` call for any session-login context that omits
+   * `passwordEnv` — after that point `buildCredentialProvider` has already
+   * captured whichever prompt (or lack of one) was in effect.
+   */
+  setPasswordPrompt(prompt: (contextName: string) => Promise<string>): void {
+    this.options.promptPassword = prompt
   }
 
   get(name: string): ContextInfo | undefined {
@@ -158,10 +196,7 @@ export class ContextRegistry {
       })
     } else {
       const cfg = this.configs.get(name) as ContextConfig
-      const credentials: CredentialProvider = new EnvTokenProvider(
-        cfg.tokenEnv ?? DEFAULT_TOKEN_ENV,
-        this.env,
-      )
+      const credentials = this.buildCredentialProvider(name, cfg)
       source = new HttpArgoDataSource(
         new ArgoHttpClient({
           contextName: name,
@@ -177,6 +212,39 @@ export class ContextRegistry {
     }
     this.sources.set(name, source)
     return source
+  }
+
+  private buildCredentialProvider(name: string, cfg: ContextConfig): CredentialProvider {
+    if (!cfg.credentials) return new EnvTokenProvider(cfg.tokenEnv ?? DEFAULT_TOKEN_ENV, this.env)
+    switch (cfg.credentials.type) {
+      case "cliContext":
+        return new ArgocdCliCredentialProvider(cfg.credentials.cliContext, cfg.credentials.configPath)
+      case "session": {
+        const getPassword = cfg.credentials.passwordEnv
+          ? passwordFromEnv(cfg.credentials.passwordEnv, this.env)
+          : this.options.promptPassword
+            ? () => (this.options.promptPassword as (contextName: string) => Promise<string>)(name)
+            : async () => {
+                throw new ArgoApiError(
+                  "authentication",
+                  `Session login for context "${name}" has no password source configured`,
+                  { hint: "Set credentials.passwordEnv to an environment variable." },
+                )
+              }
+        return new SessionLoginCredentialProvider({
+          contextName: name,
+          server: cfg.server,
+          username: cfg.credentials.username,
+          getPassword,
+          insecure: cfg.insecure,
+          caFile: cfg.caFile,
+          timeoutMs: cfg.timeout,
+          userAgent: `argolume/${this.options.version ?? "dev"}`,
+        })
+      }
+      case "command":
+        return new CommandCredentialProvider(name, cfg.credentials.command, cfg.credentials.timeout)
+    }
   }
 
   /**

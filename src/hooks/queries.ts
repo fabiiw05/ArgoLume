@@ -4,7 +4,15 @@ import type { ApplicationRef } from "../api/data-source.ts"
 import { ArgoApiError, isArgoApiError } from "../api/errors.ts"
 import { assertWritable } from "../commands/guard.ts"
 import type { Application, ArgoVersion } from "../domain/application.ts"
-import type { ArgoEvent, ManagedResource, RefreshMode, SyncRequest } from "../domain/resource.ts"
+import type { ApplicationSet, Cluster, Project, Repository } from "../domain/entities.ts"
+import type {
+  ArgoEvent,
+  AutoSyncUpdate,
+  ManagedResource,
+  RefreshMode,
+  RollbackRequest,
+  SyncRequest,
+} from "../domain/resource.ts"
 import type { ResourceTreeNode } from "../domain/resource-tree.ts"
 import { useServices } from "./services.tsx"
 import { useApplicationWatch, type WatchRecoveryDecision, type WatchStatus } from "./use-application-watch.ts"
@@ -29,6 +37,10 @@ export const queryKeys = {
     ["ctx", context, "managed-resources", ref.namespace ?? "", ref.name] as const,
   events: (context: string, ref: ApplicationRef) =>
     ["ctx", context, "events", ref.namespace ?? "", ref.name] as const,
+  applicationSets: (context: string) => ["ctx", context, "applicationsets"] as const,
+  projects: (context: string) => ["ctx", context, "projects"] as const,
+  clusters: (context: string) => ["ctx", context, "clusters"] as const,
+  repositories: (context: string) => ["ctx", context, "repositories"] as const,
 }
 
 /**
@@ -204,6 +216,61 @@ export function useApplicationEventsQuery(
   })
 }
 
+/**
+ * ApplicationSets, Projects, Clusters and Repositories — only fetched while
+ * their screen is open (`enabled`), reached via the view switcher (`v`).
+ * These lists are small and change rarely, so polling is slow and capped.
+ */
+export function useApplicationSetsQuery(contextName: string, options: { enabled?: boolean } = {}) {
+  const { contexts, config } = useServices()
+  const enabled = options.enabled ?? false
+  return useQuery<ApplicationSet[], Error>({
+    queryKey: queryKeys.applicationSets(contextName),
+    queryFn: ({ signal }) => contexts.dataSource(contextName).listApplicationSets(signal),
+    enabled,
+    staleTime: 30_000,
+    refetchInterval: enabled
+      ? backoff<ApplicationSet[]>(Math.max(config.refresh.interval * 2, 30_000))
+      : false,
+  })
+}
+
+export function useProjectsQuery(contextName: string, options: { enabled?: boolean } = {}) {
+  const { contexts, config } = useServices()
+  const enabled = options.enabled ?? false
+  return useQuery<Project[], Error>({
+    queryKey: queryKeys.projects(contextName),
+    queryFn: ({ signal }) => contexts.dataSource(contextName).listProjects(signal),
+    enabled,
+    staleTime: 30_000,
+    refetchInterval: enabled ? backoff<Project[]>(Math.max(config.refresh.interval * 2, 30_000)) : false,
+  })
+}
+
+export function useClustersQuery(contextName: string, options: { enabled?: boolean } = {}) {
+  const { contexts, config } = useServices()
+  const enabled = options.enabled ?? false
+  return useQuery<Cluster[], Error>({
+    queryKey: queryKeys.clusters(contextName),
+    queryFn: ({ signal }) => contexts.dataSource(contextName).listClusters(signal),
+    enabled,
+    staleTime: 30_000,
+    refetchInterval: enabled ? backoff<Cluster[]>(Math.max(config.refresh.interval * 2, 30_000)) : false,
+  })
+}
+
+export function useRepositoriesQuery(contextName: string, options: { enabled?: boolean } = {}) {
+  const { contexts, config } = useServices()
+  const enabled = options.enabled ?? false
+  return useQuery<Repository[], Error>({
+    queryKey: queryKeys.repositories(contextName),
+    queryFn: ({ signal }) => contexts.dataSource(contextName).listRepositories(signal),
+    enabled,
+    staleTime: 30_000,
+    refetchInterval: enabled ? backoff<Repository[]>(Math.max(config.refresh.interval * 2, 30_000)) : false,
+  })
+}
+
 /** Guarded by `commands/guard.ts` before ever touching the data source. */
 export function useSyncMutation(contextName: string) {
   const { contexts } = useServices()
@@ -229,6 +296,40 @@ export function useRefreshMutation(contextName: string) {
     mutationFn: ({ ref, mode }: { ref: ApplicationRef; mode: RefreshMode }) => {
       assertWritable(contexts.get(contextName), mode === "hard" ? "Hard refresh" : "Refresh")
       return contexts.dataSource(contextName).refreshApplication(ref, mode)
+    },
+    onSettled: (_data, _error, variables) => {
+      if (!variables) return
+      queryClient.invalidateQueries({ queryKey: queryKeys.application(contextName, variables.ref) })
+      queryClient.invalidateQueries({ queryKey: queryKeys.applications(contextName) })
+    },
+  })
+}
+
+/** Guarded by `commands/guard.ts` before ever touching the data source. */
+export function useRollbackMutation(contextName: string) {
+  const { contexts } = useServices()
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ ref, request }: { ref: ApplicationRef; request: RollbackRequest }) => {
+      assertWritable(contexts.get(contextName), "Rollback")
+      return contexts.dataSource(contextName).rollbackApplication(ref, request)
+    },
+    onSettled: (_data, _error, variables) => {
+      if (!variables) return
+      queryClient.invalidateQueries({ queryKey: queryKeys.application(contextName, variables.ref) })
+      queryClient.invalidateQueries({ queryKey: queryKeys.applications(contextName) })
+    },
+  })
+}
+
+/** Guarded by `commands/guard.ts` before ever touching the data source. A spec change, not a tracked operation. */
+export function useAutoSyncMutation(contextName: string) {
+  const { contexts } = useServices()
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ ref, update }: { ref: ApplicationRef; update: AutoSyncUpdate }) => {
+      assertWritable(contexts.get(contextName), "Change auto-sync policy")
+      return contexts.dataSource(contextName).setAutoSync(ref, update)
     },
     onSettled: (_data, _error, variables) => {
       if (!variables) return

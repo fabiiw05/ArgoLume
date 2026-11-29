@@ -3,7 +3,12 @@ import { ArgoHttpClient } from "../../../src/api/client.ts"
 import { ArgoApiError } from "../../../src/api/errors.ts"
 import { getApplicationEvents } from "../../../src/api/events.ts"
 import { streamLogs } from "../../../src/api/logs.ts"
-import { refreshApplication, syncApplication } from "../../../src/api/operations.ts"
+import {
+  refreshApplication,
+  rollbackApplication,
+  setAutoSync,
+  syncApplication,
+} from "../../../src/api/operations.ts"
 import { getManagedResources, getResourceTree } from "../../../src/api/resources.ts"
 import { EnvTokenProvider } from "../../../src/auth/credentials.ts"
 
@@ -73,6 +78,102 @@ describe("refreshApplication", () => {
       "https://argocd.example.com/api/v1/applications/grafana?appNamespace=team-a&refresh=hard",
     )
     expect(init.method).toBe("GET")
+  })
+})
+
+describe("rollbackApplication", () => {
+  test("posts the id as an integer, with prune/dryRun and appNamespace", async () => {
+    const { client, calls } = makeClient(() => json(minimalApp))
+    const app = await rollbackApplication(
+      client,
+      { name: "grafana", namespace: "team-a" },
+      { id: "3", prune: true, dryRun: false },
+    )
+    expect(app.name).toBe("grafana")
+    const [url, init] = calls()[0] as FetchArgs
+    expect(url).toBe("https://argocd.example.com/api/v1/applications/grafana/rollback")
+    expect(init.method).toBe("POST")
+    const body = JSON.parse(init.body as string)
+    expect(body).toEqual({ id: 3, prune: true, dryRun: false, appNamespace: "team-a" })
+  })
+
+  test("is blocked before any network call in a read-only context", async () => {
+    const { client, fetchMock } = makeClient(() => json(minimalApp), { readOnly: true })
+    const error = (await rollbackApplication(client, { name: "grafana" }, { id: "0" }).catch(
+      (e) => e,
+    )) as ArgoApiError
+    expect(error).toBeInstanceOf(ArgoApiError)
+    expect(error.kind).toBe("read-only")
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+describe("setAutoSync", () => {
+  test("enabling reads the current spec, then PUTs it back with syncPolicy.automated set", async () => {
+    const current = {
+      metadata: { name: "grafana", namespace: "argocd" },
+      spec: {
+        project: "default",
+        source: {
+          repoURL: "https://example.com/repo.git",
+          targetRevision: "main",
+          helm: { releaseName: "x" },
+        },
+        syncPolicy: { syncOptions: ["CreateNamespace=true"] },
+      },
+      status: { health: { status: "Healthy" } },
+    }
+    const responses = [json(current), json(current.spec)]
+    const { client, calls } = makeClient(() => responses.shift() ?? json(current.spec))
+    const app = await setAutoSync(
+      client,
+      { name: "grafana", namespace: "team-a" },
+      { enabled: true, prune: true, selfHeal: false },
+    )
+    expect(app.name).toBe("grafana")
+
+    const [getUrl, getInit] = calls()[0] as FetchArgs
+    expect(getUrl).toBe("https://argocd.example.com/api/v1/applications/grafana?appNamespace=team-a")
+    expect(getInit.method).toBe("GET")
+
+    const [putUrl, putInit] = calls()[1] as FetchArgs
+    expect(putUrl).toBe("https://argocd.example.com/api/v1/applications/grafana/spec?appNamespace=team-a")
+    expect(putInit.method).toBe("PUT")
+    const body = JSON.parse(putInit.body as string)
+    expect(body.syncPolicy).toEqual({
+      syncOptions: ["CreateNamespace=true"],
+      automated: { enabled: true, prune: true, selfHeal: false },
+    })
+    // Fields ArgoLume's own domain model does not fully round-trip (e.g. Helm release name) survive.
+    expect(body.source.helm).toEqual({ releaseName: "x" })
+  })
+
+  test("disabling removes the automated block entirely, for compatibility with servers that treat its presence as enabled", async () => {
+    const current = {
+      metadata: { name: "grafana", namespace: "argocd" },
+      spec: {
+        project: "default",
+        syncPolicy: { automated: { prune: true, selfHeal: true }, syncOptions: [] },
+      },
+    }
+    const responses = [json(current), json(current.spec)]
+    const { client, calls } = makeClient(() => responses.shift() ?? json(current.spec))
+    await setAutoSync(client, { name: "grafana" }, { enabled: false })
+    const [, putInit] = calls()[1] as FetchArgs
+    const body = JSON.parse(putInit.body as string)
+    expect(body.syncPolicy.automated).toBeUndefined()
+    expect("automated" in body.syncPolicy).toBe(false)
+  })
+
+  test("the write (PUT) is blocked in a read-only context; the preceding read is allowed, like any other read", async () => {
+    const { client, fetchMock } = makeClient(() => json(minimalApp), { readOnly: true })
+    const error = (await setAutoSync(client, { name: "grafana" }, { enabled: true }).catch(
+      (e) => e,
+    )) as ArgoApiError
+    expect(error).toBeInstanceOf(ArgoApiError)
+    expect(error.kind).toBe("read-only")
+    // Only the GET ran; the PUT never reached the network.
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 })
 

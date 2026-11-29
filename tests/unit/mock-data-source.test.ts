@@ -66,6 +66,80 @@ describe("MockArgoDataSource.refreshApplication", () => {
   })
 })
 
+describe("MockArgoDataSource.rollbackApplication", () => {
+  test("rolls back to the given history entry's revision and tracks like a sync", async () => {
+    const ds = source()
+    const apps = await ds.listApplications()
+    const app = apps.find((a) => a.history.length >= 2)
+    if (!app) throw new Error("expected an app with at least two history entries")
+    const ref = { name: app.name, namespace: app.namespace }
+    const target = app.history.at(-2)
+    if (!target) throw new Error("expected a previous history entry")
+
+    const result = await ds.rollbackApplication(ref, { id: target.id })
+    expect(result.operation?.phase).toBe("Running")
+    expect(result.operation?.syncRevision).toBe(target.revision)
+    expect(result.health.status).toBe("Progressing")
+
+    let latest = await ds.getApplication(ref)
+    latest = await ds.getApplication(ref)
+    latest = await ds.getApplication(ref)
+    expect(latest.operation?.phase).toBe("Succeeded")
+  })
+
+  test("rejects an unknown history id", async () => {
+    const ds = source()
+    const apps = await ds.listApplications()
+    const ref = { name: apps[0]?.name ?? "", namespace: apps[0]?.namespace }
+    const error = (await ds.rollbackApplication(ref, { id: "not-a-real-id" }).catch((e) => e)) as ArgoApiError
+    expect(error).toBeInstanceOf(ArgoApiError)
+    expect(error.kind).toBe("not-found")
+  })
+
+  test("is blocked before any state change in a read-only context", async () => {
+    const ds = source({ readOnly: true })
+    const apps = await ds.listApplications()
+    const ref = { name: apps[0]?.name ?? "", namespace: apps[0]?.namespace }
+    const before = await ds.getApplication(ref)
+    const error = (await ds.rollbackApplication(ref, { id: "0" }).catch((e) => e)) as ArgoApiError
+    expect(error.kind).toBe("read-only")
+    const after = await ds.getApplication(ref)
+    expect(after).toEqual(before)
+  })
+})
+
+describe("MockArgoDataSource.setAutoSync", () => {
+  test("enabling sets enabled/prune/selfHeal; the app list reflects it immediately", async () => {
+    const ds = source()
+    const apps = await ds.listApplications()
+    const ref = { name: apps[0]?.name ?? "", namespace: apps[0]?.namespace }
+    const updated = await ds.setAutoSync(ref, { enabled: true, prune: true, selfHeal: false })
+    expect(updated.autoSync).toEqual({ enabled: true, prune: true, selfHeal: false })
+    const [reread] = await ds.listApplications()
+    expect(reread?.autoSync.enabled).toBe(true)
+  })
+
+  test("disabling clears the automated block entirely", async () => {
+    const ds = source()
+    const apps = await ds.listApplications()
+    const ref = { name: apps[0]?.name ?? "", namespace: apps[0]?.namespace }
+    await ds.setAutoSync(ref, { enabled: true, prune: true, selfHeal: true })
+    const updated = await ds.setAutoSync(ref, { enabled: false })
+    expect(updated.autoSync.enabled).toBe(false)
+  })
+
+  test("is blocked before any state change in a read-only context", async () => {
+    const ds = source({ readOnly: true })
+    const apps = await ds.listApplications()
+    const ref = { name: apps[0]?.name ?? "", namespace: apps[0]?.namespace }
+    const before = await ds.getApplication(ref)
+    const error = (await ds.setAutoSync(ref, { enabled: true }).catch((e) => e)) as ArgoApiError
+    expect(error.kind).toBe("read-only")
+    const after = await ds.getApplication(ref)
+    expect(after).toEqual(before)
+  })
+})
+
 describe("MockArgoDataSource.getResourceTree", () => {
   test("is stable for a given app across repeated calls, and has a Deployment root with pods underneath", async () => {
     const ds = source()

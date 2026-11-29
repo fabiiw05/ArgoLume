@@ -144,8 +144,18 @@ export function worstHealth(tree: ResourceTreeNode): HealthStatus {
   return worst
 }
 
-/** Identity shared by a resource-tree node and a `status.resources[]` entry — no `uid` on either side here. */
-function statusKey(ref: { group?: string; kind: string; namespace?: string; name: string }): string {
+/**
+ * Identity shared by a resource-tree node and a `status.resources[]` entry
+ * — no `uid` on either side here. Exported so UI code (selective sync) can
+ * tell whether a tree node is one of the resources Argo CD actually syncs,
+ * the same way `mergeResourceStatuses` does.
+ */
+export function resourceStatusKey(ref: {
+  group?: string
+  kind: string
+  namespace?: string
+  name: string
+}): string {
   return `${ref.group ?? ""}/${ref.kind}/${ref.namespace ?? ""}/${ref.name}`
 }
 
@@ -163,10 +173,10 @@ export function mergeResourceStatuses(
   statuses: readonly ApplicationResourceStatus[],
 ): ResourceTreeNode[] {
   const byKey = new Map<string, ApplicationResourceStatus>()
-  for (const status of statuses) byKey.set(statusKey(status), status)
+  for (const status of statuses) byKey.set(resourceStatusKey(status), status)
 
   function visit(tree: ResourceTreeNode): ResourceTreeNode {
-    const status = byKey.get(statusKey(tree.node))
+    const status = byKey.get(resourceStatusKey(tree.node))
     const node = status
       ? { ...tree.node, syncStatus: status.syncStatus, requiresPruning: status.requiresPruning }
       : tree.node

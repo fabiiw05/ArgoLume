@@ -245,6 +245,132 @@ export const applicationWatchEventSchema = z.looseObject({
   application: applicationSchema.optional(),
 })
 
+/**
+ * ApplicationSets, Projects, Clusters and Repositories (Phase 4 read-only
+ * screens). Source of truth: argoproj/argo-cd `assets/swagger.json`.
+ */
+
+export const applicationSetConditionSchema = z.looseObject({
+  type: str,
+  status: str,
+  message: str,
+  lastTransitionTime: str,
+})
+
+/** Only the generator kinds ArgoLume displays; contents are never inspected. */
+export const applicationSetGeneratorSchema = z.looseObject({
+  list: z.looseObject({}).optional(),
+  git: z.looseObject({}).optional(),
+  clusters: z.looseObject({}).optional(),
+  matrix: z.looseObject({}).optional(),
+  merge: z.looseObject({}).optional(),
+  scmProvider: z.looseObject({}).optional(),
+  pullRequest: z.looseObject({}).optional(),
+  clusterDecisionResource: z.looseObject({}).optional(),
+  plugin: z.looseObject({}).optional(),
+  oci: z.looseObject({}).optional(),
+})
+
+export const applicationSetSpecSchema = z.looseObject({
+  generators: z.array(applicationSetGeneratorSchema).optional(),
+})
+
+/** `status.resources[]` reuses the Application resource-status shape (group/version/kind/name/namespace/status/health). */
+export const applicationSetStatusSchema = z.looseObject({
+  conditions: z.array(applicationSetConditionSchema).optional(),
+  resources: z.array(applicationResourceStatusSchema).optional(),
+})
+
+export const applicationSetSchema = z.looseObject({
+  metadata: objectMetaSchema,
+  spec: applicationSetSpecSchema.optional(),
+  status: applicationSetStatusSchema.optional(),
+})
+
+export const applicationSetListSchema = z.looseObject({
+  items: z.array(applicationSetSchema).nullish(),
+})
+
+export const projectRoleSchema = z.looseObject({
+  name: str,
+  description: str,
+  policies: z.array(z.string()).optional(),
+  groups: z.array(z.string()).optional(),
+})
+
+export const appProjectSpecSchema = z.looseObject({
+  description: str,
+  sourceRepos: z.array(z.string()).optional(),
+  destinations: z.array(applicationDestinationSchema).optional(),
+  roles: z.array(projectRoleSchema).optional(),
+})
+
+export const appProjectSchema = z.looseObject({
+  metadata: objectMetaSchema,
+  spec: appProjectSpecSchema.optional(),
+})
+
+export const appProjectListSchema = z.looseObject({
+  items: z.array(appProjectSchema).nullish(),
+})
+
+/** Used for both `Cluster.connectionState` and `Repository.connectionState`. */
+export const connectionStateSchema = z.looseObject({
+  status: str,
+  message: str,
+  attemptedAt: str,
+})
+
+export const clusterInfoSchema = z.looseObject({
+  serverVersion: str,
+  connectionState: connectionStateSchema.optional(),
+})
+
+export const clusterSchema = z.looseObject({
+  server: str,
+  name: str,
+  namespaces: z.array(z.string()).optional(),
+  serverVersion: str,
+  connectionState: connectionStateSchema.optional(),
+  info: clusterInfoSchema.optional(),
+})
+
+export const clusterListSchema = z.looseObject({
+  items: z.array(clusterSchema).nullish(),
+})
+
+export const repositorySchema = z.looseObject({
+  repo: str,
+  type: str,
+  name: str,
+  enableOCI: bool,
+  connectionState: connectionStateSchema.optional(),
+  // Credential presence only; values are never read beyond a boolean check (mappers.ts).
+  username: str,
+  password: str,
+  sshPrivateKey: str,
+  bearerToken: str,
+  tlsClientCertData: str,
+  githubAppPrivateKey: str,
+  azureServicePrincipalClientSecret: str,
+  gcpServiceAccountKey: str,
+  inheritedCreds: bool,
+})
+
+export const repositoryListSchema = z.looseObject({
+  items: z.array(repositorySchema).nullish(),
+})
+
+export type ApiApplicationSet = z.infer<typeof applicationSetSchema>
+export type ApiApplicationSetList = z.infer<typeof applicationSetListSchema>
+export type ApiAppProject = z.infer<typeof appProjectSchema>
+export type ApiAppProjectList = z.infer<typeof appProjectListSchema>
+export type ApiConnectionState = z.infer<typeof connectionStateSchema>
+export type ApiCluster = z.infer<typeof clusterSchema>
+export type ApiClusterList = z.infer<typeof clusterListSchema>
+export type ApiRepository = z.infer<typeof repositorySchema>
+export type ApiRepositoryList = z.infer<typeof repositoryListSchema>
+
 export type ApiApplication = z.infer<typeof applicationSchema>
 export type ApiApplicationSource = z.infer<typeof applicationSourceSchema>
 export type ApiApplicationList = z.infer<typeof applicationListSchema>

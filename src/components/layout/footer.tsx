@@ -17,6 +17,7 @@ const HINTS: Record<KeyScope, [KeyScope, string, string][]> = {
     ["list", "open", "Details"],
     ["list", "toggleSelect", "Select"],
     ["list", "sync", "Sync"],
+    ["global", "views", "Views"],
     ["global", "palette", "Actions"],
     ["global", "contexts", "Context"],
     ["list", "quit", "Quit"],
@@ -29,6 +30,13 @@ const HINTS: Record<KeyScope, [KeyScope, string, string][]> = {
     ["global", "help", "Help"],
     ["global", "contexts", "Context"],
     ["detail", "back", "Back"],
+  ],
+  entities: [
+    ["entities", "moveDown", "Scroll"],
+    ["global", "views", "Views"],
+    ["global", "palette", "Actions"],
+    ["global", "contexts", "Context"],
+    ["entities", "back", "Back"],
   ],
   dialog: [
     ["dialog", "moveDown", "Down"],

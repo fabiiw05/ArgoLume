@@ -21,25 +21,73 @@ const duration = (fallback: string) =>
 
 export const CONTEXT_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 
-export const contextSchema = z.strictObject({
-  name: z
-    .string()
-    .regex(CONTEXT_NAME_PATTERN, "Use letters, digits, '.', '_' or '-' (must not start with a symbol)"),
-  server: z.string().min(1, "server is required (e.g. https://argocd.example.com)"),
-  /** Name of the environment variable holding the API token. */
-  tokenEnv: z
-    .string()
-    .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "Must be an environment variable name like ARGOCD_PROD_TOKEN")
-    .optional(),
-  readOnly: z.boolean().default(false),
-  production: z.boolean().default(false),
-  insecure: z.boolean().default(false),
-  caFile: z.string().optional(),
-  /** Restrict the application list to one Application namespace. */
-  appNamespace: z.string().optional(),
-  projects: z.array(z.string()).optional(),
-  timeout: duration("15s"),
+const envVarNameSchema = z
+  .string()
+  .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "Must be an environment variable name like ARGOCD_PROD_TOKEN")
+
+/** Imports a token from the official argocd CLI's own config (also how SSO logins are picked up). */
+export const cliContextCredentialSchema = z.strictObject({
+  type: z.literal("cliContext"),
+  /** Context name inside the argocd CLI's own config (list them with `argocd context`). */
+  cliContext: z.string().min(1, "cliContext is the context name from the argocd CLI's own config"),
+  /** Defaults to `~/.config/argocd/config`, the argocd CLI's own default location. */
+  configPath: z.string().optional(),
 })
+
+/** Logs in with username/password against `POST /api/v1/session`. */
+export const sessionCredentialSchema = z.strictObject({
+  type: z.literal("session"),
+  username: z.string().min(1, "username is required for session login"),
+  /** Omit to be prompted for the password interactively, once per context. */
+  passwordEnv: envVarNameSchema.optional(),
+})
+
+/** Runs an external command (e.g. a password-manager CLI) to fetch a token. */
+export const credentialCommandSchema = z.strictObject({
+  type: z.literal("command"),
+  /** argv, never a shell string — no shell injection surface. */
+  command: z
+    .array(z.string().min(1, "command arguments cannot be empty strings"))
+    .min(1, "command needs at least the executable to run"),
+  timeout: duration("10s"),
+})
+
+export const credentialsSchema = z.discriminatedUnion("type", [
+  cliContextCredentialSchema,
+  sessionCredentialSchema,
+  credentialCommandSchema,
+])
+
+export type CredentialsConfig = z.infer<typeof credentialsSchema>
+
+export const contextSchema = z
+  .strictObject({
+    name: z
+      .string()
+      .regex(CONTEXT_NAME_PATTERN, "Use letters, digits, '.', '_' or '-' (must not start with a symbol)"),
+    server: z.string().min(1, "server is required (e.g. https://argocd.example.com)"),
+    /** Name of the environment variable holding the API token. Mutually exclusive with `credentials`. */
+    tokenEnv: envVarNameSchema.optional(),
+    /** Alternative credential source: argocd CLI import/SSO, session login or an external command. */
+    credentials: credentialsSchema.optional(),
+    readOnly: z.boolean().default(false),
+    production: z.boolean().default(false),
+    insecure: z.boolean().default(false),
+    caFile: z.string().optional(),
+    /** Restrict the application list to one Application namespace. */
+    appNamespace: z.string().optional(),
+    projects: z.array(z.string()).optional(),
+    timeout: duration("15s"),
+  })
+  .superRefine((value, ctx) => {
+    if (value.tokenEnv !== undefined && value.credentials !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["credentials"],
+        message: `tokenEnv and credentials are mutually exclusive for context "${value.name}" — remove one`,
+      })
+    }
+  })
 
 export const configSchema = z.strictObject({
   theme: z.string().default("tokyo-night"),

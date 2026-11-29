@@ -10,6 +10,7 @@ const SCOPE_TITLES: Record<KeyScope, string> = {
   global: "Global",
   list: "Application List",
   detail: "Application Detail",
+  entities: "ApplicationSets / Projects / Clusters / Repositories",
   dialog: "Dialogs",
   palette: "Command Palette",
   input: "Filter Input",
@@ -26,7 +27,7 @@ const FILTER_HELP: Segments[] = [
 
 export function helpLines(keymap: ReturnType<typeof useServices>["keymap"]): Segments[] {
   const lines: Segments[] = []
-  for (const scope of ["global", "list", "detail", "dialog", "palette", "input"] as KeyScope[]) {
+  for (const scope of ["global", "list", "detail", "entities", "dialog", "palette", "input"] as KeyScope[]) {
     lines.push([{ text: SCOPE_TITLES[scope], fg: "primary", bold: true }])
     for (const b of keymap[scope]) {
       const keys = b.specs.map(formatKeySequence).join(", ")

@@ -31,6 +31,8 @@ export async function renderApp(options: RenderOptions = {}) {
     themeId: config.theme,
     showPreview: config.ui.showPreview,
   })
+  // Mirrors index.tsx: must be wired before the first render can query a session-login context.
+  contexts.setPasswordPrompt((contextName) => store.getState().requestCredentialPassword(contextName))
   const persisted: { lastContext?: string; theme?: string }[] = []
   const opened: string[] = []
   let exited = false

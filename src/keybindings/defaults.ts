@@ -14,6 +14,10 @@ export const DEFAULT_KEYBINDINGS = {
     themes: { keys: ["t"], description: "Change theme" },
     reload: { keys: ["ctrl+r"], description: "Reload data from Argo CD" },
     palette: { keys: ["ctrl+k"], description: "Open command palette" },
+    views: {
+      keys: ["v"],
+      description: "Switch view (Applications/ApplicationSets/Projects/Clusters/Repositories)",
+    },
   },
   list: {
     moveDown: { keys: ["j", "down"], description: "Move down" },
@@ -39,6 +43,7 @@ export const DEFAULT_KEYBINDINGS = {
     toggleSelect: { keys: ["space", "x"], description: "Toggle selection of this application" },
     selectAll: { keys: ["ctrl+a"], description: "Select all visible applications" },
     clearSelection: { keys: ["X"], description: "Clear selection" },
+    toggleAutoSync: { keys: ["a"], description: "Enable or disable auto-sync" },
   },
   detail: {
     scrollDown: { keys: ["j", "down"], description: "Scroll down" },
@@ -65,6 +70,20 @@ export const DEFAULT_KEYBINDINGS = {
     toggleExpand: { keys: ["enter", "space"], description: "Expand or collapse resource" },
     toggleFollow: { keys: ["F"], description: "Toggle log follow mode" },
     toggleMask: { keys: ["m"], description: "Toggle masking of Secret data" },
+    toggleSelect: { keys: ["x"], description: "Toggle selection of this resource (Resources tab)" },
+    clearSelection: { keys: ["X"], description: "Clear resource selection" },
+    rollback: { keys: ["b"], description: "Roll back to the selected revision (History tab)" },
+    toggleAutoSync: { keys: ["a"], description: "Enable or disable auto-sync" },
+  },
+  /** ApplicationSets, Projects, Clusters and Repositories — read-only entity list screens. */
+  entities: {
+    moveDown: { keys: ["j", "down"], description: "Move down" },
+    moveUp: { keys: ["k", "up"], description: "Move up" },
+    top: { keys: ["g g", "home"], description: "Go to top" },
+    bottom: { keys: ["G", "end"], description: "Go to bottom" },
+    pageDown: { keys: ["ctrl+d", "pagedown"], description: "Page down" },
+    pageUp: { keys: ["ctrl+u", "pageup"], description: "Page up" },
+    back: { keys: ["esc", "q", "h", "left"], description: "Back to the applications list" },
   },
   dialog: {
     moveDown: { keys: ["j", "down", "ctrl+n"], description: "Move down" },

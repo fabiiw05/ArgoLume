@@ -4,6 +4,7 @@ import { Dialog, DialogList, type ListItem } from "../../components/dialog/dialo
 import { healthSegment, syncSegment } from "../../components/status/status.ts"
 import { Line, type Segments } from "../../components/text/line.tsx"
 import { type Application, destinationCluster } from "../../domain/application.ts"
+import type { ResourceRef } from "../../domain/resource.ts"
 import { useActions, useAppStore, useTheme } from "../../hooks/services.tsx"
 import { useKeyScope } from "../../hooks/use-keymap.tsx"
 import type { ContextInfo } from "../../runtime/contexts.ts"
@@ -21,6 +22,14 @@ const MODE_TITLE: Record<SyncDialogMode, string> = {
   sync: "Sync",
   syncOptions: "Sync Options",
   hardRefresh: "Hard Refresh",
+  selectiveSync: "Selective Sync",
+}
+
+const RESOURCES_VISIBLE = 8
+
+function resourceLabel(ref: ResourceRef): string {
+  const kind = ref.group ? `${ref.group}/${ref.kind}` : ref.kind
+  return `${kind}/${ref.name}`
 }
 
 /**
@@ -36,6 +45,7 @@ export function SyncDialog({
   context,
   app,
   mode,
+  resources,
   syncCommands,
 }: {
   screenWidth: number
@@ -44,6 +54,7 @@ export function SyncDialog({
   context: ContextInfo | undefined
   app: Application | undefined
   mode: SyncDialogMode
+  resources?: ResourceRef[]
   syncCommands: SyncCommands
 }) {
   const { icons } = useTheme()
@@ -70,7 +81,13 @@ export function SyncDialog({
     if (!app) return
     actions.setInputMode(false)
     if (mode === "hardRefresh") syncCommands.confirmHardRefresh(app)
-    else syncCommands.confirmSync(app, { prune: options.prune, dryRun: options.dryRun, force: options.force })
+    else
+      syncCommands.confirmSync(app, {
+        prune: options.prune,
+        dryRun: options.dryRun,
+        force: options.force,
+        resources: mode === "selectiveSync" ? resources : undefined,
+      })
   }
 
   const dangerous = mode !== "hardRefresh" && (options.prune || options.force)
@@ -275,6 +292,27 @@ export function SyncDialog({
                   .join(", ") || "none (safe defaults)",
             },
           ] as Segments,
+        ]
+      : []),
+    ...(mode === "selectiveSync"
+      ? [
+          [
+            {
+              text: `This syncs only the ${resources?.length ?? 0} resource${resources?.length === 1 ? "" : "s"} below, not the whole application:`,
+              fg: "warning",
+              bold: true,
+            },
+          ] as Segments,
+          ...(resources ?? [])
+            .slice(0, RESOURCES_VISIBLE)
+            .map((r): Segments => [{ text: `  ${resourceLabel(r)}` }]),
+          ...((resources?.length ?? 0) > RESOURCES_VISIBLE
+            ? [
+                [
+                  { text: `  …and ${(resources?.length ?? 0) - RESOURCES_VISIBLE} more`, fg: "muted" },
+                ] as Segments,
+              ]
+            : []),
         ]
       : []),
   ]

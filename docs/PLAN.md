@@ -1,7 +1,7 @@
 # ArgoLume Implementation Plan
 
-Status: **Phases 0 through 3 implemented** (2026-11). This document records the research,
-risks, decisions and task breakdown, and is the backlog for later phases.
+Status: **Phases 0 through 4 implemented** (2026-11). Only Phase 5 (release) is left.
+This document records the research, risks, decisions and task breakdown.
 
 ## 1. Research summary
 
@@ -165,20 +165,53 @@ Decisions worth remembering:
 
 Out of scope for Phase 3 by design: rollback, selective sync, auto-sync toggle, and the other-entity screens.
 
-## 7. Next phases (backlog)
+## 7. Phase 4 — Extended management ✅
 
-### Phase 4 — Extended management
+| Task                                                                | Main files                                                                                                                      |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| ApplicationSets / Projects / Clusters / Repositories, read-only     | `src/api/{applicationsets,projects,clusters,repositories}.ts`, `src/screens/{application-sets,projects,clusters,repositories}/` |
+| View switcher (`v`) and an `entities` key scope with its own `back` | `src/screens/views/`, `src/hooks/use-keymap.tsx`                                                                                |
+| Generic windowed table shared by the new screens                    | `src/components/table/generic-table.tsx`                                                                                        |
+| Rollback (`POST …/rollback`)                                        | `src/api/operations.ts`, `src/commands/rollback.tsx`, `…/rollback-dialog.tsx`                                                   |
+| Selective sync (`SyncRequest.resources`)                            | `src/screens/application-detail/resources.ts`, `…/sync-dialog.tsx`                                                              |
+| Auto-sync toggle (`PUT …/spec`)                                     | `src/commands/auto-sync.tsx`, `…/auto-sync-dialog.tsx`                                                                          |
+| argocd CLI context import and SSO through it                        | `src/config/argocd-cli.ts`, `src/auth/credentials.ts`                                                                           |
+| Username/password session login with an interactive prompt          | `src/auth/session-login.ts`, `src/components/dialog/masked-input.tsx`                                                           |
+| External credential command                                         | `src/auth/credential-command.ts`                                                                                                |
+| Refresh a rejected credential (401 → `invalidate()` → one retry)    | `src/api/client.ts`                                                                                                             |
 
-ApplicationSets / Projects / Clusters / Repositories (read-only screens), selective sync, rollback,
-auto-sync toggle, argocd CLI context import (`~/.config/argocd/config`), username/password session,
-external credential command (`credentialCommand: ["op", "read", "…"]`) via the `CredentialProvider` interface, SSO via the argocd CLI.
+Decisions worth remembering:
 
-### Phase 5 — Release
+- Credential sources are a discriminated union (`credentials: { type: cliContext | session | command }`),
+  mutually exclusive with `tokenEnv`. A context with two sources is a configuration error, not a silent
+  precedence rule. The argocd CLI config is re-read on every `getToken()`, so an `argocd login --sso`
+  is picked up with no extra plumbing, and imported contexts are only used when a context opts in.
+- The credential command takes an argv array, never a shell string, so there is no injection surface,
+  and a failure never echoes the command's output.
+- A 401 triggers `credentials.invalidate?.()` and exactly one retry. That cannot double-apply a mutation
+  because a 401 is rejected at the authentication layer before the handler runs; a stream only retries
+  if nothing has been yielded yet.
+- The password prompt cannot reuse the shared `inputMode` flag: the applications screen renders its own
+  focused filter `<input>` whenever that flag is set, and the first attempt leaked the typed password
+  into the filter box. `activeScopes` returns `["input"]` for the prompt instead.
+- The masked field bypasses OpenTUI's `<input>` and keeps the real text in local state only. Colour-based
+  masking was rejected because `captureCharFrame` ignores colour, so the plaintext would still sit in the
+  character grid — and in a test frame.
+- Rollback refuses while auto-sync is enabled, since the controller would immediately sync forward again,
+  and never offers the currently deployed revision as a target.
+- Selective sync resolves an unmanaged child (Pod, ReplicaSet, …) to its nearest managed ancestor: only
+  resources in `status.resources[]` are individually syncable.
+- Clusters have no per-cluster path parameter in the swagger, only `server`/`name` query filters, so the
+  screen is list-only.
+
+Out of scope for Phase 4 by design: bulk auto-sync, any write operation on the new entity screens.
+
+## 8. Phase 5 — Release (backlog)
 
 Screenshots/GIF from `--demo`, GitHub Releases with standalone binaries for darwin/linux × arm64/amd64
 (`bun build --compile --target=bun-<os>-<arch>`; verify OpenTUI native lib per target), Homebrew formula.
 
-## 8. Verification policy
+## 9. Verification policy
 
 At the end of every phase: `bun run typecheck && bun run lint && bun test`, plus a manual `bun run demo`
 smoke test. Tests never contact a real Argo CD and never perform mutations against real systems.

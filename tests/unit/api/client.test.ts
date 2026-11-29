@@ -1,8 +1,12 @@
 import { describe, expect, mock, test } from "bun:test"
 import { z } from "zod"
 import { getApplication, listApplications } from "../../../src/api/applications.ts"
+import { listApplicationSets } from "../../../src/api/applicationsets.ts"
 import { ArgoHttpClient, normalizeServerUrl } from "../../../src/api/client.ts"
+import { listClusters } from "../../../src/api/clusters.ts"
 import { ArgoApiError } from "../../../src/api/errors.ts"
+import { listProjects } from "../../../src/api/projects.ts"
+import { listRepositories } from "../../../src/api/repositories.ts"
 import { EnvTokenProvider } from "../../../src/auth/credentials.ts"
 import fixture from "../../fixtures/applications.json"
 
@@ -157,6 +161,90 @@ describe("ArgoHttpClient", () => {
   })
 })
 
+describe("401 retry after invalidating a stale token", () => {
+  test("invalidates and retries exactly once, succeeding on the second attempt", async () => {
+    let calls = 0
+    const invalidate = mock(() => {})
+    const credentials = {
+      source: "test",
+      getToken: async () => (calls === 0 ? "stale-token" : "fresh-token"),
+      invalidate,
+    }
+    const fetchMock = mock(async () => {
+      calls++
+      if (calls === 1) return json({ message: "invalid session" }, 401)
+      return json(fixture.items[0])
+    })
+    const client = new ArgoHttpClient({
+      contextName: "test",
+      server: "https://argocd.example.com/",
+      credentials,
+      readOnly: false,
+      fetch: fetchMock as unknown as typeof fetch,
+    })
+    const app = await getApplication(client, { name: "grafana" })
+    expect(app.name).toBe("grafana")
+    expect(invalidate).toHaveBeenCalledTimes(1)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const secondCall = fetchMock.mock.calls[1] as unknown as FetchArgs
+    expect((secondCall[1].headers as Record<string, string>).Authorization).toBe("Bearer fresh-token")
+  })
+
+  test("does not loop: a second 401 after the retry is surfaced, not retried again", async () => {
+    const invalidate = mock(() => {})
+    const credentials = { source: "test", getToken: async () => "token", invalidate }
+    const fetchMock = mock(async () => json({ message: "invalid session" }, 401))
+    const client = new ArgoHttpClient({
+      contextName: "test",
+      server: "https://argocd.example.com/",
+      credentials,
+      readOnly: false,
+      fetch: fetchMock as unknown as typeof fetch,
+    })
+    const error = (await getApplication(client, { name: "grafana" }).catch((e) => e)) as ArgoApiError
+    expect(error).toBeInstanceOf(ArgoApiError)
+    expect(error.kind).toBe("authentication")
+    expect(invalidate).toHaveBeenCalledTimes(1)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  test("never retries a non-401 error, and never retries when the provider has no invalidate", async () => {
+    const forbidden = makeClient(() => json({ message: "nope" }, 403))
+    await listApplications(forbidden.client).catch((e) => e)
+    expect(forbidden.fetchMock).toHaveBeenCalledTimes(1)
+
+    const noInvalidate = makeClient(() => json({ message: "invalid session" }, 401))
+    await listApplications(noInvalidate.client).catch((e) => e)
+    expect(noInvalidate.fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  test("a mutation retried after a 401 only ever applies once: the failed attempt never reached the server's handler", async () => {
+    let applied = 0
+    let calls = 0
+    const invalidate = mock(() => {})
+    const credentials = { source: "test", getToken: async () => "token", invalidate }
+    const fetchMock = mock(async () => {
+      calls++
+      if (calls === 1) return json({ message: "invalid session" }, 401)
+      applied++
+      return json(fixture.items[0])
+    })
+    const client = new ArgoHttpClient({
+      contextName: "test",
+      server: "https://argocd.example.com/",
+      credentials,
+      readOnly: false,
+      fetch: fetchMock as unknown as typeof fetch,
+    })
+    await client.request("POST", "/api/v1/applications/grafana/sync", {
+      schema: z.unknown(),
+      body: { prune: true },
+    })
+    expect(applied).toBe(1)
+    expect(calls).toBe(2)
+  })
+})
+
 describe("read-only enforcement in the client", () => {
   test("blocks mutations before any network I/O", async () => {
     const { client, fetchMock } = makeClient(() => json({}), { readOnly: true })
@@ -197,5 +285,52 @@ describe("read-only enforcement in the client", () => {
       schema: z.unknown(),
     })
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("ArgoHttpClient.buildUrl", () => {
+  test("URL-encodes query values, including a cluster `server` containing a scheme and port", () => {
+    const { client } = makeClient(() => json({}))
+    const url = client.buildUrl("/api/v1/clusters", { server: "https://dev-west-2.eks.example.com:6443" })
+    expect(url).toBe(
+      "https://argocd.example.com/api/v1/clusters?server=https%3A%2F%2Fdev-west-2.eks.example.com%3A6443",
+    )
+  })
+})
+
+describe("ApplicationSets / Projects / Clusters / Repositories endpoint modules", () => {
+  test("listApplicationSets calls the plain list endpoint with no query", async () => {
+    const { client, calls } = makeClient(() => json({ items: [] }))
+    await listApplicationSets(client)
+    const [url, init] = calls()[0] as FetchArgs
+    expect(url).toBe("https://argocd.example.com/api/v1/applicationsets")
+    expect(init.method).toBe("GET")
+  })
+
+  test("listProjects calls the plain list endpoint with no query", async () => {
+    const { client, calls } = makeClient(() => json({ items: [] }))
+    await listProjects(client)
+    expect((calls()[0] as FetchArgs)[0]).toBe("https://argocd.example.com/api/v1/projects")
+  })
+
+  test("listClusters calls the plain list endpoint with no query", async () => {
+    const { client, calls } = makeClient(() => json({ items: [] }))
+    await listClusters(client)
+    expect((calls()[0] as FetchArgs)[0]).toBe("https://argocd.example.com/api/v1/clusters")
+  })
+
+  test("listRepositories calls the plain list endpoint with no query", async () => {
+    const { client, calls } = makeClient(() => json({ items: [] }))
+    await listRepositories(client)
+    expect((calls()[0] as FetchArgs)[0]).toBe("https://argocd.example.com/api/v1/repositories")
+  })
+
+  test("a 403 from any of the four endpoints surfaces as a permission error", async () => {
+    const { client } = makeClient(() => json({ message: "permission denied" }, 403))
+    for (const list of [listApplicationSets, listProjects, listClusters, listRepositories]) {
+      const error = (await list(client).catch((e) => e)) as ArgoApiError
+      expect(error.kind).toBe("permission")
+      expect(error.status).toBe(403)
+    }
   })
 })
