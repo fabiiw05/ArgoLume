@@ -42,7 +42,7 @@ describe("frameToSvg", () => {
     expect(svg).toContain('viewBox="0 0 80 32"')
   })
 
-  test("renders span foreground color and skips whitespace-only text", () => {
+  test("renders span foreground color with a per-character x list, skipping whitespace-only text", () => {
     const svg = frameToSvg(
       frame(
         [
@@ -53,6 +53,7 @@ describe("frameToSvg", () => {
         2,
       ),
     )
+    expect(svg).toContain('x="0 9"')
     expect(svg).toContain(">Hi</text>")
     expect(svg).toContain("rgb(122,162,247)")
   })
@@ -108,8 +109,37 @@ describe("frameToSvg", () => {
       { cellWidth: 10 },
     )
     // The wide glyph occupies 2 cells (20px), so "Hi" starts at x=20, not x=10 (text.length === 1).
-    expect(svg).toContain('x="0" y="9" textLength="20"')
-    expect(svg).toContain('x="20" y="9" textLength="20"')
+    expect(svg).toContain('x="0" y="9"')
+    expect(svg).toContain(">世<")
+    expect(svg).toContain('x="20 30"')
+    expect(svg).toContain(">Hi<")
+  })
+
+  test("a multi-character span advances each glyph by its own measured width, left to right", () => {
+    // e.g. a status icon immediately followed by a label, as in "✔ Healthy": the icon and the
+    // space before "Healthy" both still occupy their own cell even though neither is emitted
+    // on its own — the space because it is whitespace, the icon because its glyph is included
+    // in "Healthy"'s shared <text> rather than getting a separate element.
+    const svg = frameToSvg(
+      frame(
+        [
+          {
+            spans: [
+              {
+                text: "✔ Healthy",
+                fg: color(158, 206, 106),
+                bg: color(0, 0, 0, 0),
+                attributes: 0,
+                width: 9,
+              },
+            ],
+          },
+        ],
+        9,
+      ),
+    )
+    expect(svg).toContain('x="0 18 27 36 45 54 63 72"')
+    expect(svg).toContain(">✔Healthy<")
   })
 
   test("escapes XML metacharacters so untrusted span text cannot inject markup", () => {
@@ -130,7 +160,9 @@ describe("frameToSvg", () => {
     )
     expect(svg).not.toContain("<script>")
     expect(svg).not.toContain("<tag>")
-    expect(svg).toContain(escapeXml(malicious))
+    // Spaces in the source carry no ink and are never emitted (see the whitespace tests below),
+    // so the surviving, escaped content is the malicious string with its two spaces removed.
+    expect(svg).toContain(escapeXml(malicious.replace(/\s+/g, "")))
   })
 
   test("a span's x position accounts for every preceding span's width, including skipped whitespace-only ones", () => {
@@ -155,13 +187,15 @@ describe("frameToSvg", () => {
       ),
       { cellWidth: 9 },
     )
-    // 13 + 3 (the whitespace span, which emits no <text> of its own) + 0 = 16 cells before "alloy".
-    expect(svg).toContain('x="144" y="9" textLength="45"')
-    expect(svg).not.toContain('x="117"') // where "alloy" would start if the gap span were skipped entirely
+    // 13 + 3 (the whitespace span, which emits no <text> of its own) = 16 cells before "alloy",
+    // i.e. x = 144, 153, 162, 171, 180 for its five letters.
+    expect(svg).toContain('x="144 153 162 171 180"')
+    expect(svg).not.toContain('x="117') // where "alloy" would start if the gap span were skipped entirely
   })
 
-  test("a full-width line of spans has its last span's right edge exactly at cols * cellWidth", () => {
+  test("a full-width line of spans has its last glyph's right edge exactly at cols * cellWidth", () => {
     const cols = 10
+    const cellWidth = 12
     const svg = frameToSvg(
       frame(
         [
@@ -178,11 +212,13 @@ describe("frameToSvg", () => {
         ],
         cols,
       ),
-      { cellWidth: 12 },
+      { cellWidth },
     )
-    const [last] = [...svg.matchAll(/<text x="(\d+)"[^>]*textLength="(\d+)"/g)].slice(-1)
-    const rightEdge = Number(last?.[1]) + Number(last?.[2])
-    expect(rightEdge).toBe(cols * 12) // would drift left if the gap span were mismeasured or skipped
+    const texts = [...svg.matchAll(/<text x="([\d ]+)"/g)]
+    const lastXList = texts.at(-1)?.[1]?.split(" ").map(Number) ?? []
+    const lastX = lastXList.at(-1) ?? -1
+    // "baz" is all narrow ASCII, so its last glyph is exactly one cell wide.
+    expect(lastX + cellWidth).toBe(cols * cellWidth) // would drift left if the gap span were mismeasured
     expect(svg).toContain('<rect x="36" y="0" width="12" height="18" fill="rgb(0,0,0)"/>')
   })
 
@@ -197,14 +233,43 @@ describe("frameToSvg", () => {
     expect(svg).not.toContain("<text") // nothing to draw: the content is pure whitespace
   })
 
-  test("the root svg preserves whitespace, so a column separator baked into a span's own leading space survives", () => {
-    // This is the actual production bug: a cell's rendered text (e.g. a namespace column) can
-    // begin with a literal separating space, as in " alloy". SVG's default whitespace handling
-    // trims that leading space from a <text> element, visually gluing it to the previous column
-    // even though its x position (asserted above) was already correct. xml:space="preserve" is
-    // what stops a conformant renderer from doing that.
-    const svg = frameToSvg(frame([], 1))
-    expect(svg).toContain('xml:space="preserve"')
+  test("no <text> carries leading or trailing whitespace, and textLength/lengthAdjust are never used", () => {
+    // Regression: these exact values (a label padded with leading/trailing spaces, and a
+    // hyphenated value) are what shipped broken — `textLength`+`lengthAdjust="spacingAndGlyphs"`
+    // stretched the *visible glyphs* to fill a box measured including those spaces, and engines
+    // disagree on whether a trailing space has an advance width to stretch (WebKit: no, librsvg:
+    // yes), so the same markup rendered fine in one engine and visibly stretched ("N a m e") in
+    // another. The fix removes measurement entirely, so this is checked structurally, not visually.
+    const svg = frameToSvg(
+      frame(
+        [
+          {
+            spans: [
+              {
+                text: "  Name           ",
+                fg: color(192, 202, 245),
+                bg: color(0, 0, 0, 0),
+                attributes: 0,
+                width: 18,
+              },
+              {
+                text: "   dev-west-2   ",
+                fg: color(255, 255, 255),
+                bg: color(0, 0, 0, 0),
+                attributes: 0,
+                width: 17,
+              },
+            ],
+          },
+        ],
+        35,
+      ),
+    )
+    expect(svg).not.toMatch(/textLength/)
+    expect(svg).not.toMatch(/lengthAdjust/)
+    const bodies = [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1] ?? "")
+    expect(bodies).toEqual(["Name", "dev-west-2"])
+    for (const body of bodies) expect(body).toBe(body.trim())
   })
 
   test("a double-quoted font-family value does not corrupt the surrounding XML attributes", async () => {

@@ -1,4 +1,11 @@
 import { TextAttributes } from "@opentui/core"
+import { displayWidth } from "../src/utils/text.ts"
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" })
+
+function isWhitespace(grapheme: string): boolean {
+  return /^\s+$/.test(grapheme)
+}
 
 /** Anything exposing the same 0-255 `[r, g, b, a]` accessor as OpenTUI's `RGBA`. */
 export interface SvgColor {
@@ -97,17 +104,37 @@ export function frameToSvg(frame: SvgFrame, options: FrameToSvgOptions = {}): st
           `<rect x="${x}" y="${y}" width="${spanWidthPx}" height="${cellHeight}" fill="${toCss(span.bg)}"/>`,
         )
       }
-      if (span.width > 0 && span.text.trim().length > 0 && isOpaque(span.fg)) {
-        const attrs = span.attributes & 0xff
-        const bold = (attrs & TextAttributes.BOLD) !== 0
-        const dim = (attrs & TextAttributes.DIM) !== 0
-        const weight = bold ? ' font-weight="700"' : ""
-        const opacity = dim ? ` fill-opacity="${DIM_OPACITY}"` : ""
-        texts.push(
-          `<text x="${x}" y="${y + cellHeight / 2}" textLength="${spanWidthPx}" ` +
-            `lengthAdjust="spacingAndGlyphs" dominant-baseline="central" fill="${toCss(span.fg)}"` +
-            `${weight}${opacity}>${escapeXml(span.text)}</text>`,
-        )
+      if (span.width > 0 && isOpaque(span.fg)) {
+        // No textLength/lengthAdjust: those measure and stretch at render time, and renderers
+        // disagree about whether a trailing space has an advance width to stretch (WebKit: no,
+        // librsvg: yes) — the same markup then looks right in one engine and wrong in another.
+        // Pinning every visible glyph to its own cell with a per-character `x` list sidesteps
+        // measurement entirely: nothing is font- or engine-dependent, so nothing can drift.
+        // Whitespace has no ink, so it is simply never emitted — not even as a blank glyph at its
+        // own x — which also means no space is ever left for a renderer's own whitespace handling
+        // to collapse or trim.
+        let localCol = 0
+        const xs: number[] = []
+        let content = ""
+        for (const { segment } of graphemes.segment(span.text)) {
+          const w = displayWidth(segment)
+          if (!isWhitespace(segment) && w > 0) {
+            xs.push((col + localCol) * cellWidth)
+            content += escapeXml(segment)
+          }
+          localCol += w
+        }
+        if (xs.length > 0) {
+          const attrs = span.attributes & 0xff
+          const bold = (attrs & TextAttributes.BOLD) !== 0
+          const dim = (attrs & TextAttributes.DIM) !== 0
+          const weight = bold ? ' font-weight="700"' : ""
+          const opacity = dim ? ` fill-opacity="${DIM_OPACITY}"` : ""
+          texts.push(
+            `<text x="${xs.join(" ")}" y="${y + cellHeight / 2}" dominant-baseline="central" ` +
+              `fill="${toCss(span.fg)}"${weight}${opacity}>${content}</text>`,
+          )
+        }
       }
       col += span.width
     }
@@ -115,18 +142,11 @@ export function frameToSvg(frame: SvgFrame, options: FrameToSvgOptions = {}): st
 
   // fontFamily is a double-quoted CSS font list (e.g. `"JetBrains Mono",monospace`), so this
   // attribute alone is single-quoted — mixing the two would break the XML, not just the CSS.
-  //
-  // xml:space="preserve" is load-bearing: terminal cells are significant everywhere, but SVG's
-  // default whitespace handling collapses runs of spaces and trims them at the start/end of each
-  // <text>. Column separators are often exactly that — a leading or trailing space inside an
-  // otherwise-ordinary span (e.g. a "namespace" cell rendered as " alloy") — so without this
-  // attribute those spaces silently vanish and adjacent columns visually glue together, even
-  // though every span's x position (computed from the full, unfiltered span sequence below) is
-  // already correct.
+  // No xml:space="preserve" needed: no <text> ever contains a space character to begin with
+  // (see above), so there is nothing for a renderer's whitespace handling to collapse or trim.
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" ` +
-    `viewBox="0 0 ${width} ${height}" font-family='${fontFamily}' font-size="${fontSize}" ` +
-    `xml:space="preserve">` +
+    `viewBox="0 0 ${width} ${height}" font-family='${fontFamily}' font-size="${fontSize}">` +
     `<title>${escapeXml(title)}</title>` +
     `<rect x="0" y="0" width="${width}" height="${height}" fill="${backgroundColor}"/>` +
     rects.join("") +
