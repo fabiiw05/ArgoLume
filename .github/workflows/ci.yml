@@ -13,8 +13,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # Pinned, like release.yml: `macos-latest` queued for 15 minutes without
+        # ever being assigned a runner (0 steps, then cancelled) while pinned
+        # `macos-15` was assigned in seconds, and GitHub warns that `-latest`
+        # moves to a new OS under you during a migration.
+        os: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
+    # The checks take well under a minute; anything near this is a stuck job,
+    # and failing fast beats burning the queue timeout.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: jdx/mise-action@v5
