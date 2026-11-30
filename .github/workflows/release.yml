@@ -1,0 +1,127 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  # Fails fast if the tag and package.json disagree, before spending runner
+  # minutes on four native builds that would ship a wrongly-labelled release.
+  preflight:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v5
+      - run: bun install --frozen-lockfile
+      - id: check
+        run: bun run scripts/release/check-version.ts "$GITHUB_REF_NAME"
+
+  build:
+    needs: preflight
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Each target builds and smoke-tests on a runner of that
+          # architecture — no cross-compiling and hoping the native OpenTUI
+          # library happens to work on an architecture it was never run on.
+          - os: linux
+            arch: amd64
+            runner: ubuntu-24.04
+            target: bun-linux-x64
+          - os: linux
+            arch: arm64
+            runner: ubuntu-24.04-arm
+            target: bun-linux-arm64
+          - os: darwin
+            arch: arm64
+            runner: macos-15
+            target: bun-darwin-arm64
+          - os: darwin
+            arch: amd64
+            runner: macos-15-intel
+            target: bun-darwin-x64
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+      ARTIFACT: argolume-${{ needs.preflight.outputs.version }}-${{ matrix.os }}-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v5
+      - run: bun install --frozen-lockfile
+      - name: Build
+        run: |
+          mkdir -p dist
+          bun build --compile --minify --target=${{ matrix.target }} src/index.tsx --outfile "dist/$ARTIFACT"
+      - name: Smoke test
+        run: bun run scripts/release/smoke-test.ts "dist/$ARTIFACT" "$VERSION"
+      - name: Checksum
+        working-directory: dist
+        run: |
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "$ARTIFACT" > "$ARTIFACT.sha256"
+          else
+            shasum -a 256 "$ARTIFACT" > "$ARTIFACT.sha256"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT }}
+          path: |
+            dist/${{ env.ARTIFACT }}
+            dist/${{ env.ARTIFACT }}.sha256
+          if-no-files-found: error
+
+  release:
+    needs: [preflight, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Collect artifacts
+        run: |
+          mkdir -p dist
+          find artifacts -type f \( -name 'argolume-*' -o -name '*.sha256' \) -exec cp {} dist/ \;
+          # upload-artifact/download-artifact does not reliably preserve the
+          # executable bit; the files attached to the release must be runnable.
+          for f in dist/argolume-*; do
+            case "$f" in
+              *.sha256) ;;
+              *) chmod +x "$f" ;;
+            esac
+          done
+          ls -la dist
+      - name: Write release notes
+        run: |
+          {
+            echo "ArgoLume $VERSION"
+            echo
+            echo "Standalone binaries for darwin/linux × arm64/amd64. Verify before use:"
+            echo
+            echo '```'
+            echo "sha256sum -c argolume-$VERSION-<os>-<arch>.sha256"
+            echo '```'
+            echo
+            echo "### SHA256 checksums"
+            echo '```'
+            cat dist/*.sha256
+            echo '```'
+          } > release-notes.md
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ArgoLume ${{ env.VERSION }}
+          draft: true
+          body_path: release-notes.md
+          files: dist/*

@@ -1,7 +1,9 @@
 # ArgoLume Implementation Plan
 
-Status: **Phases 0 through 4 implemented** (2026-11). Only Phase 5 (release) is left.
-This document records the research, risks, decisions and task breakdown.
+Status: **Phases 0 through 5 implemented** (2026-12). Every planned feature is in and the release
+pipeline is built; pushing the first `v*` tag is the remaining step, and the three non-x86-Linux
+targets stay unverified until it runs. This document records the research, risks, decisions and
+task breakdown.
 
 ## 1. Research summary
 
@@ -46,32 +48,32 @@ Verified against the installed package type definitions and README (not just the
 
 ### Stack compatibility
 
-| Item                                                | Result                                                                           |
-| --------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Bun 1.3.6 + OpenTUI 0.9.9                           | Works; native lib loads (darwin-arm64 verified)                                  |
-| `bun build --compile` with OpenTUI                  | Works on macOS arm64 (binary ~72 MB, runs `--demo`). Linux/amd64 to verify in CI |
-| React 19.3 + `@opentui/react` (peer `react >=19.2`) | OK                                                                               |
-| TanStack Query 5 without DOM                        | OK; `networkMode: "always"`, no focus/online refetch                             |
-| Zustand 5 (vanilla store + `useStore`)              | OK                                                                               |
-| Zod 4 (`looseObject`, `strictObject`, `prefault`)   | OK                                                                               |
-| TypeScript 7.0 (native `tsc`)                       | OK for `--noEmit` type checking                                                  |
-| Biome 2.6                                           | OK                                                                               |
+| Item                                                | Result                                                                                                                                         |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bun 1.3.6 + OpenTUI 0.9.9                           | Works; native lib loads (darwin-arm64 verified)                                                                                                |
+| `bun build --compile` with OpenTUI                  | Works on macOS arm64 and linux amd64 (binary ~130 MB, runs `--demo` headlessly). Linux arm64 and macOS Intel unverified until a real tag build |
+| React 19.3 + `@opentui/react` (peer `react >=19.2`) | OK                                                                                                                                             |
+| TanStack Query 5 without DOM                        | OK; `networkMode: "always"`, no focus/online refetch                                                                                           |
+| Zustand 5 (vanilla store + `useStore`)              | OK                                                                                                                                             |
+| Zod 4 (`looseObject`, `strictObject`, `prefault`)   | OK                                                                                                                                             |
+| TypeScript 7.0 (native `tsc`)                       | OK for `--noEmit` type checking                                                                                                                |
+| Biome 2.6                                           | OK                                                                                                                                             |
 
 No alternative technology was needed. No extra dependencies beyond the recommended stack.
 
 ## 2. Technical risks
 
-| Risk                                           | Mitigation                                                                                                                      |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| OpenTUI is pre-1.0; APIs change                | Thin component layer (`Line`, `Panel`, `Dialog`); APIs verified from installed `.d.ts`; pinned via `bun.lock`                   |
-| Global key handler sees keys typed into inputs | Central dispatcher with scope stack; `input` scope only binds Enter/Esc                                                         |
-| Thousands of apps → slow rendering             | Windowed table (only visible rows rendered), memoized filter/sort, perf tests at 100/1k/5k                                      |
-| Credential leaks into logs/UI                  | Token only from env vars, `redact()` on every error/log line, registered secrets masked, `--token` rejected                     |
-| Mixing data between Argo CD instances          | One data source per context; query keys prefixed `["ctx", name]`; context view remounts on switch; in-flight requests cancelled |
-| Accidental production changes                  | Read-only enforced in UI, application guard and HTTP client; production badge                                                   |
-| Polling overload / hard refresh                | Polling never sends `refresh`; min interval 2 s; exponential backoff to 5 min                                                   |
-| Standalone binary + native lib                 | Verified locally on darwin-arm64; CI builds and runs `--version` on Linux/macOS                                                 |
-| Terminal ESC/Alt ambiguity                     | Documented; Esc is still the universal "back/cancel" key                                                                        |
+| Risk                                           | Mitigation                                                                                                                                                                                                                                                                                                |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| OpenTUI is pre-1.0; APIs change                | Thin component layer (`Line`, `Panel`, `Dialog`); APIs verified from installed `.d.ts`; pinned via `bun.lock`                                                                                                                                                                                             |
+| Global key handler sees keys typed into inputs | Central dispatcher with scope stack; `input` scope only binds Enter/Esc                                                                                                                                                                                                                                   |
+| Thousands of apps → slow rendering             | Windowed table (only visible rows rendered), memoized filter/sort, perf tests at 100/1k/5k                                                                                                                                                                                                                |
+| Credential leaks into logs/UI                  | Token only from env vars, `redact()` on every error/log line, registered secrets masked, `--token` rejected                                                                                                                                                                                               |
+| Mixing data between Argo CD instances          | One data source per context; query keys prefixed `["ctx", name]`; context view remounts on switch; in-flight requests cancelled                                                                                                                                                                           |
+| Accidental production changes                  | Read-only enforced in UI, application guard and HTTP client; production badge                                                                                                                                                                                                                             |
+| Polling overload / hard refresh                | Polling never sends `refresh`; min interval 2 s; exponential backoff to 5 min                                                                                                                                                                                                                             |
+| Standalone binary + native lib                 | Verified locally on darwin-arm64 and linux-amd64. `--version` alone never calls `createCliRenderer()`, so it cannot catch a broken native lib; the release workflow (Phase 5) builds and smoke-tests each of the 4 targets on a matching-architecture runner by actually starting the renderer (`--demo`) |
+| Terminal ESC/Alt ambiguity                     | Documented; Esc is still the universal "back/cancel" key                                                                                                                                                                                                                                                  |
 
 ## 3. Phase 0 — Foundation ✅
 
@@ -206,10 +208,38 @@ Decisions worth remembering:
 
 Out of scope for Phase 4 by design: bulk auto-sync, any write operation on the new entity screens.
 
-## 8. Phase 5 — Release (backlog)
+## 8. Phase 5 — Release
 
-Screenshots/GIF from `--demo`, GitHub Releases with standalone binaries for darwin/linux × arm64/amd64
-(`bun build --compile --target=bun-<os>-<arch>`; verify OpenTUI native lib per target), Homebrew formula.
+| Task                                                                 | Main files                                                                          |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Screenshots/GIF from `--demo`                                        | `docs/images/*`, `scripts/screenshots*` (separate lane)                             |
+| Tag-triggered release workflow, 4 native targets, draft release      | `.github/workflows/release.yml`                                                     |
+| Tag/`package.json` version preflight check                           | `scripts/release/check-version.ts`                                                  |
+| Per-target smoke test (`--version` + a real `--demo` renderer start) | `scripts/release/smoke-test.ts`, `…/smoke-test-checks.ts`                           |
+| Homebrew formula, generated from real release checksums              | `packaging/homebrew/argolume.rb.tmpl`, `scripts/release/render-homebrew-formula.ts` |
+| Release runbook                                                      | `docs/RELEASING.md`                                                                 |
+
+Decisions worth remembering:
+
+- `--version`/`--help` return before `createCliRenderer()` runs, so they never touch the native OpenTUI
+  library and cannot catch a broken build for a target. The smoke test instead runs `--demo --debug`
+  non-interactively (redirected stdin/stdout, no TTY) and requires the renderer to still be running after
+  6s before sending it `SIGTERM`; exiting earlier means the native library failed to load. Verified
+  locally end-to-end on linux/amd64, including both failure modes (version mismatch, simulated native-lib
+  crash) — linux/arm64 and both darwin targets are unverified until a real tag is pushed and built on
+  GitHub's matching-architecture runners.
+- Each of the 4 targets builds **and smoke-tests** on a runner of its own architecture
+  (`ubuntu-24.04`/`ubuntu-24.04-arm`/`macos-15`/`macos-15-intel`) rather than cross-compiling from one
+  host. Confirmed locally that cross-compiling isn't just unverified but broken: `bun install` only
+  fetches the `@opentui/core-*` optional dependency matching the current host, so e.g.
+  `--target=bun-darwin-arm64` from linux/amd64 fails to even bundle (`Could not resolve:
+  "@opentui/core-darwin-arm64"`), before any smoke test could run.
+- The Homebrew formula is generated from a release's real `.sha256` files, not hand-maintained, and the
+  renderer fails loudly if any of the 4 platforms is missing rather than emitting a half-filled formula.
+  The `fabiiw05/homebrew-argolume` tap does not exist yet; nothing in the release workflow depends on it,
+  and `docs/RELEASING.md` documents the (currently deferred) manual steps for when it is created.
+- The release workflow only ever produces a **draft** GitHub Release; publishing is a manual step. It
+  never tags, pushes, or triggers anything — a human pushes the `v*` tag that starts it.
 
 ## 9. Verification policy
 

@@ -4,8 +4,11 @@ A terminal UI for [Argo CD](https://argo-cd.readthedocs.io/), built with Bun, Ty
 Browse applications across several Argo CD instances from the keyboard, with explicit context,
 production and read-only indicators.
 
-> **Status:** Phase 4 (extended management). Everything planned is implemented; Phase 5 is packaging —
-> screenshots, published binaries per platform and a Homebrew formula.
+> **Status:** feature-complete against the plan. The release pipeline is in place and waiting for its
+> first tag, so there are no published binaries yet — run from source for now. See
+> [docs/RELEASING.md](docs/RELEASING.md).
+
+![Application list](docs/images/applications.svg)
 
 ## Features
 
@@ -33,6 +36,28 @@ production and read-only indicators.
 - 13 built-in themes with live preview, plus custom YAML themes
 - Customizable keybindings
 - Demo mode with mock data
+
+## Screenshots
+
+All generated from `bun run demo` with `scripts/screenshots.ts` — see that script for how.
+
+**Application detail**
+![Application detail](docs/images/application-detail.svg)
+
+**Resource tree**
+![Resource tree](docs/images/resource-tree.svg)
+
+**Diff**
+![Diff](docs/images/diff.svg)
+
+**Sync confirmation**
+![Sync confirmation](docs/images/sync-dialog.svg)
+
+**Command palette**
+![Command palette](docs/images/command-palette.svg)
+
+**ApplicationSets**
+![ApplicationSets](docs/images/applicationsets.svg)
 
 ## Requirements
 
