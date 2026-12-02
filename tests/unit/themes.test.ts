@@ -11,8 +11,17 @@ import { THEME_TOKENS } from "../../src/themes/types.ts"
 const dir = mkdtempSync(join(tmpdir(), "argolume-themes-"))
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
+/** WCAG relative luminance of a `#rrggbb` color, 0 (black) to 1 (white). */
+function luminance(hex: string): number {
+  const channel = (offset: number) => {
+    const c = Number.parseInt(hex.slice(offset, offset + 2), 16) / 255
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+  }
+  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5)
+}
+
 describe("built-in themes", () => {
-  test("all 13 themes define every semantic token", () => {
+  test("all 16 themes define every semantic token", () => {
     expect(BUILTIN_THEMES.map((t) => t.id)).toEqual([
       "tokyo-night",
       "catppuccin-mocha",
@@ -20,16 +29,41 @@ describe("built-in themes", () => {
       "dracula",
       "nord",
       "gruvbox",
+      "gruvbox-light",
       "one-dark",
       "github-dark",
       "github-light",
       "kanagawa",
+      "kanagawa-lotus",
       "rose-pine",
+      "rose-pine-dawn",
       "solarized-dark",
       "solarized-light",
     ])
     for (const theme of BUILTIN_THEMES) {
       for (const token of THEME_TOKENS) expect(theme.colors[token]).toMatch(/^#[0-9a-f]{6}$/)
+    }
+  })
+
+  test("light themes are light enough to read dark text on", () => {
+    const light = BUILTIN_THEMES.filter((t) => t.appearance === "light")
+    expect(light.map((t) => t.id)).toEqual([
+      "catppuccin-latte",
+      "gruvbox-light",
+      "github-light",
+      "kanagawa-lotus",
+      "rose-pine-dawn",
+      "solarized-light",
+    ])
+    for (const theme of light) {
+      // Background clearly brighter than the text drawn on it.
+      expect(luminance(theme.colors.background)).toBeGreaterThan(0.6)
+      expect(luminance(theme.colors.foreground)).toBeLessThan(0.4)
+      expect(luminance(theme.colors.selectedForeground)).toBeLessThan(0.4)
+      // Status colors must not wash out on a bright background.
+      for (const token of ["success", "warning", "error", "info", "muted", "production"] as const) {
+        expect(luminance(theme.colors[token])).toBeLessThan(0.55)
+      }
     }
   })
 
