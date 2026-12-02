@@ -50,31 +50,47 @@ jobs:
     runs-on: ${{ matrix.runner }}
     env:
       VERSION: ${{ needs.preflight.outputs.version }}
-      ARTIFACT: argolume-${{ needs.preflight.outputs.version }}-${{ matrix.os }}-${{ matrix.arch }}
+      # Releases ship archives, not bare binaries: mise's `github:` backend and
+      # Homebrew both take the installed command name from the executable inside
+      # the archive, so it must be named exactly `argolume`. A bare
+      # `argolume-<version>-<os>-<arch>` file installed as that whole name and
+      # left no usable `argolume` command.
+      ARCHIVE: argolume-${{ needs.preflight.outputs.version }}-${{ matrix.os }}-${{ matrix.arch }}.tar.gz
     steps:
       - uses: actions/checkout@v4
       - uses: jdx/mise-action@v5
       - run: bun install --frozen-lockfile
       - name: Build
         run: |
-          mkdir -p dist
-          bun build --compile --minify --target=${{ matrix.target }} src/index.tsx --outfile "dist/$ARTIFACT"
+          mkdir -p dist/pkg
+          bun build --compile --minify --target=${{ matrix.target }} src/index.tsx --outfile dist/pkg/argolume
       - name: Smoke test
-        run: bun run scripts/release/smoke-test.ts "dist/$ARTIFACT" "$VERSION"
+        run: bun run scripts/release/smoke-test.ts dist/pkg/argolume "$VERSION"
+      - name: Package
+        working-directory: dist
+        env:
+          # Keeps Apple's tar from storing macOS extended-attribute metadata, so
+          # all four archives have the same single-member layout.
+          COPYFILE_DISABLE: "1"
+        run: |
+          chmod +x pkg/argolume
+          tar -czf "$ARCHIVE" -C pkg argolume
+      - name: Verify archive
+        run: bun run scripts/release/verify-archive.ts "dist/$ARCHIVE" "$VERSION"
       - name: Checksum
         working-directory: dist
         run: |
           if command -v sha256sum >/dev/null 2>&1; then
-            sha256sum "$ARTIFACT" > "$ARTIFACT.sha256"
+            sha256sum "$ARCHIVE" > "$ARCHIVE.sha256"
           else
-            shasum -a 256 "$ARTIFACT" > "$ARTIFACT.sha256"
+            shasum -a 256 "$ARCHIVE" > "$ARCHIVE.sha256"
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.ARTIFACT }}
+          name: ${{ env.ARCHIVE }}
           path: |
-            dist/${{ env.ARTIFACT }}
-            dist/${{ env.ARTIFACT }}.sha256
+            dist/${{ env.ARCHIVE }}
+            dist/${{ env.ARCHIVE }}.sha256
           if-no-files-found: error
 
   release:
@@ -92,25 +108,26 @@ jobs:
       - name: Collect artifacts
         run: |
           mkdir -p dist
-          find artifacts -type f \( -name 'argolume-*' -o -name '*.sha256' \) -exec cp {} dist/ \;
-          # upload-artifact/download-artifact does not reliably preserve the
-          # executable bit; the files attached to the release must be runnable.
-          for f in dist/argolume-*; do
-            case "$f" in
-              *.sha256) ;;
-              *) chmod +x "$f" ;;
-            esac
-          done
+          find artifacts -type f \( -name 'argolume-*.tar.gz' -o -name '*.sha256' \) -exec cp {} dist/ \;
+          # The executable bit lives inside each tar member, so it survives
+          # upload-artifact/download-artifact without being restored here.
           ls -la dist
       - name: Write release notes
         run: |
           {
             echo "ArgoLume $VERSION"
             echo
-            echo "Standalone binaries for darwin/linux × arm64/amd64. Verify before use:"
+            echo "Standalone binaries for darwin/linux × arm64/amd64, each archive containing a single \`argolume\` executable."
             echo
             echo '```'
-            echo "sha256sum -c argolume-$VERSION-<os>-<arch>.sha256"
+            echo "mise use -g github:fabiiw05/ArgoLume@$VERSION"
+            echo '```'
+            echo
+            echo "Or download an archive and verify it before use:"
+            echo
+            echo '```'
+            echo "sha256sum -c argolume-$VERSION-<os>-<arch>.tar.gz.sha256"
+            echo "tar -xzf argolume-$VERSION-<os>-<arch>.tar.gz"
             echo '```'
             echo
             echo "### SHA256 checksums"

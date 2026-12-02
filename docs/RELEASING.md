@@ -28,18 +28,27 @@ public until you publish that draft by hand (see §3).
   `package.json` and re-tagging, or by deleting and re-pushing the tag.
 - **`build`** (matrix of 4): for each of darwin/linux × arm64/amd64, on a runner of
   that actual architecture:
-  1. `bun build --compile --minify --target=bun-<os>-<arch>` builds the standalone binary.
+  1. `bun build --compile --minify --target=bun-<os>-<arch>` builds the standalone
+     binary as `dist/pkg/argolume`.
   2. `scripts/release/smoke-test.ts` runs it and must pass before anything is
      packaged (see §2.1 — this is the part that actually catches a broken native
      OpenTUI build for that target).
-  3. `sha256sum`/`shasum -a 256` produces a `.sha256` checksum file next to it.
-  4. Both files are uploaded as a workflow artifact named
-     `argolume-<version>-<os>-<arch>`.
-     A failing smoke test fails that matrix leg (and therefore the release).
-- **`release`**: downloads every build artifact, restores the executable bit
-  (artifact upload/download does not reliably preserve it), writes release notes
-  containing every checksum, and creates a **draft** GitHub Release with
-  `softprops/action-gh-release` attaching all binaries and checksum files.
+  3. `tar -czf` packages it as `argolume-<version>-<os>-<arch>.tar.gz`
+     containing that single executable (see §2.2 for why it is an archive).
+  4. `scripts/release/verify-archive.ts` extracts the archive and fails unless it
+     holds exactly one entry — an executable `argolume` — that reports the version
+     being released.
+  5. `sha256sum`/`shasum -a 256` produces a `.sha256` checksum file for the archive.
+  6. Both files are uploaded as a workflow artifact named
+     `argolume-<version>-<os>-<arch>.tar.gz`.
+     A failing smoke test or archive check fails that matrix leg (and therefore
+     the release).
+- **`release`**: downloads every build artifact, writes release notes containing
+  every checksum, and creates a **draft** GitHub Release with
+  `softprops/action-gh-release` attaching all archives and checksum files. The
+  executable bit does not need restoring here: it is stored inside each tar
+  member, and artifact upload/download (which does not reliably preserve it)
+  only ever sees the archive.
 
 Runner labels used (verified against GitHub's current hosted-runner docs, not
 assumed): `ubuntu-24.04` (linux/amd64), `ubuntu-24.04-arm` (linux/arm64),
@@ -79,20 +88,65 @@ with `Could not resolve: "@opentui/core-darwin-arm64"`. Building natively on eac
 target's own runner, as this workflow does, isn't just the safer choice — it's the
 only one that works at all without also restructuring how dependencies are installed.
 
+### 2.2 Why archives, not bare binaries
+
+Installers derive the **command name** from the artifact. v0.1.0 attached bare
+binaries called `argolume-<version>-<os>-<arch>`, and the result was unusable:
+
+| Installer                                                | Installed the command as |
+| -------------------------------------------------------- | ------------------------ |
+| `mise use -g github:fabiiw05/ArgoLume`                   | `argolume-0.1.0`         |
+| `mise use -g ubi:fabiiw05/ArgoLume` (deprecated backend) | `ArgoLume`               |
+
+`mise x -- argolume --version` then failed with `"argolume" couldn't exec
+process`, even though running the installed file directly printed the version.
+Setting `exe`/`bin` in the consumer's `mise.toml` is a workaround, not a fix.
+
+So every release now attaches a `.tar.gz` holding **exactly one executable named
+`argolume`**. mise's `github:` backend extracts the archive and puts the install
+directory on `PATH` because it directly contains an executable, giving the
+command its intended name with no options in the consumer's config. Homebrew
+behaves the same way, which is why the formula's `install` block is a plain
+`bin.install "argolume"` with no rename.
+
+This is why `scripts/release/verify-archive.ts` runs in CI: a stray second
+member, a lost executable bit or a platform suffix left on the file name all
+change the installed command name, and none of that is visible in the release UI.
+Verified locally end-to-end by serving a built archive over `http://127.0.0.1`
+and installing it with mise (same extraction and `PATH` logic the `github:`
+backend uses after it picks the asset): `mise which argolume` resolved to
+`<install-dir>/argolume` and `mise x -- argolume --version` printed the version.
+
 ## 3. Before you publish the draft
 
 GitHub Releases created by the workflow are **drafts**: nothing is public yet.
 Before clicking "Publish release":
 
 - [ ] All four `build` matrix legs succeeded (check the Actions run — a
-      skipped or failed leg means a missing binary in the draft).
-- [ ] The draft has exactly 8 files attached: 4 binaries + 4 `.sha256` files.
-- [ ] Spot-check one checksum: download a binary and its `.sha256` file and run
-      `sha256sum -c argolume-<version>-<os>-<arch>.sha256`.
-- [ ] If you can, download and run at least one binary for your own platform.
+      skipped or failed leg means a missing archive in the draft).
+- [ ] The draft has exactly 8 files attached: 4 `.tar.gz` archives + 4 `.sha256` files.
+- [ ] Spot-check one checksum: download an archive and its `.sha256` file and run
+      `sha256sum -c argolume-<version>-<os>-<arch>.tar.gz.sha256`.
+- [ ] If you can, extract and run the archive for your own platform:
+      `tar -xzf argolume-<version>-<os>-<arch>.tar.gz && ./argolume --version`.
 - [ ] The release title/tag show the version you intended.
 
 Only then publish it.
+
+### 3.1 After publishing: check the mise install
+
+The archive layout is checked in CI, but only a published release exercises
+mise's asset selection. Once the draft is public, on each platform you can reach:
+
+```bash
+mise use -g github:fabiiw05/ArgoLume@<version>
+argolume --version
+```
+
+Point mise's directories at a scratch path (`MISE_DATA_DIR`, `MISE_CACHE_DIR`,
+`MISE_STATE_DIR`, `MISE_CONFIG_DIR`) if you would rather not touch your real
+installation. `mise bin-paths` shows the install directory; its only entry should
+be `argolume`. If the command name is wrong, the archive is wrong — see §2.2.
 
 ## 4. Homebrew tap (deferred — optional, do this later)
 
@@ -105,13 +159,15 @@ The formula is **generated**, not hand-maintained, from the real checksums of a
 published release:
 
 ```bash
-# After downloading a release's binaries and .sha256 files into some directory:
+# After downloading a release's archives and .sha256 files into some directory:
 bun run scripts/release/render-homebrew-formula.ts <dir-with-the-.sha256-files> packaging/homebrew/argolume.rb
 ```
 
 This reads `packaging/homebrew/argolume.rb.tmpl`, fills in the version and each
 platform's URL/checksum from the four `.sha256` files, and fails loudly (rather
-than emitting a half-filled formula) if any of the four platforms is missing.
+than emitting a half-filled formula) if any of the four platforms is missing. It
+only accepts `argolume-<version>-<os>-<arch>.tar.gz` names, so a release that
+went back to bare binaries fails here instead of producing a broken formula.
 `tests/unit/release/render-homebrew-formula.test.ts` covers the renderer against
 fixture checksums.
 

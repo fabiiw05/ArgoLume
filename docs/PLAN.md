@@ -217,6 +217,7 @@ Out of scope for Phase 4 by design: bulk auto-sync, any write operation on the n
 | Tag/`package.json` version preflight check                           | `scripts/release/check-version.ts`                                                  |
 | Per-target smoke test (`--version` + a real `--demo` renderer start) | `scripts/release/smoke-test.ts`, `…/smoke-test-checks.ts`                           |
 | Homebrew formula, generated from real release checksums              | `packaging/homebrew/argolume.rb.tmpl`, `scripts/release/render-homebrew-formula.ts` |
+| `.tar.gz` artifacts + CI archive-layout check (installable by mise)  | `.github/workflows/release.yml`, `scripts/release/verify-archive.ts`                |
 | Release runbook                                                      | `docs/RELEASING.md`                                                                 |
 
 Decisions worth remembering:
@@ -240,6 +241,15 @@ Decisions worth remembering:
   and `docs/RELEASING.md` documents the (currently deferred) manual steps for when it is created.
 - The release workflow only ever produces a **draft** GitHub Release; publishing is a manual step. It
   never tags, pushes, or triggers anything — a human pushes the `v*` tag that starts it.
+- Releases attach **archives**, not bare binaries: installers derive the command name from the artifact,
+  so v0.1.0's `argolume-<version>-<os>-<arch>` files installed as `argolume-0.1.0` (mise `github:`) or
+  `ArgoLume` (`ubi:`) and left no working `argolume` command. Each `.tar.gz` now holds exactly one
+  executable named `argolume`, which `scripts/release/verify-archive.ts` enforces in CI (name, regular
+  file, executable bit, `--version` of the extracted file) because none of that is visible in the release
+  UI. The Homebrew formula's `install` is a plain `bin.install "argolume"` as a result. Verified locally
+  by serving a real archive over `http://127.0.0.1` and installing it with mise — same extraction and
+  `PATH` logic the `github:` backend uses after asset selection; asset selection itself is only
+  exercisable against a published release (see `docs/RELEASING.md` §2.2, §3.1).
 
 ## 9. Verification policy
 
