@@ -8,7 +8,8 @@ interface Job {
   permissions?: { contents: string }
   strategy?: { matrix: { include: Array<{ os: string; arch: string; runner: string; target: string }> } }
   needs?: string | string[]
-  steps: Array<{ uses?: string; with?: Record<string, unknown> }>
+  env?: Record<string, string>
+  steps: Array<{ name?: string; uses?: string; run?: string; with?: Record<string, unknown> }>
 }
 
 const file = join(import.meta.dirname, "../../../.github/workflows/release.yml")
@@ -43,6 +44,46 @@ describe("release workflow", () => {
       if (entry.os === "darwin" && entry.arch === "amd64") expect(entry.runner).toMatch(/intel/)
       if (entry.os === "darwin" && entry.arch === "arm64") expect(entry.runner).not.toMatch(/intel/)
     }
+  })
+
+  // The installed command name comes from the file inside the archive, for both
+  // mise's `github:` backend and Homebrew. Bare `argolume-<version>-<os>-<arch>`
+  // binaries installed under that whole name and left no `argolume` command.
+  describe("artifacts are archives containing a single `argolume` executable", () => {
+    const steps = workflow.jobs.build.steps
+    const runs = steps.map((step) => step.run ?? "").join("\n")
+
+    test("each platform's artifact is a .tar.gz named after the version, os and arch", () => {
+      const archive = workflow.jobs.build.env?.ARCHIVE ?? ""
+      expect(archive).toStartWith("argolume-")
+      expect(archive).toEndWith(".tar.gz")
+      expect(archive).toContain("needs.preflight.outputs.version")
+      expect(archive).toContain("matrix.os")
+      expect(archive).toContain("matrix.arch")
+    })
+
+    test("the binary is built as `argolume` and packaged from its own directory", () => {
+      expect(runs).toContain("--outfile dist/pkg/argolume")
+      expect(runs).toContain('tar -czf "$ARCHIVE" -C pkg argolume')
+    })
+
+    test("the archive layout is verified in CI before the checksum is taken", () => {
+      const verifyIndex = steps.findIndex((step) => step.run?.includes("verify-archive.ts"))
+      const checksumIndex = steps.findIndex((step) => step.name === "Checksum")
+      expect(verifyIndex).toBeGreaterThanOrEqual(0)
+      expect(checksumIndex).toBeGreaterThan(verifyIndex)
+    })
+
+    test("the checksum covers the archive, not the bare binary", () => {
+      expect(runs).toContain('sha256sum "$ARCHIVE" > "$ARCHIVE.sha256"')
+      expect(runs).toContain('shasum -a 256 "$ARCHIVE" > "$ARCHIVE.sha256"')
+    })
+
+    test("the release job collects only archives and checksums", () => {
+      const collect = workflow.jobs.release.steps.find((step) => step.name === "Collect artifacts")
+      expect(collect?.run).toContain("-name 'argolume-*.tar.gz'")
+      expect(collect?.run).toContain("-name '*.sha256'")
+    })
   })
 
   test("the release job creates a draft release", () => {

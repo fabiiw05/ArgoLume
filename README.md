@@ -4,9 +4,10 @@ A terminal UI for [Argo CD](https://argo-cd.readthedocs.io/), built with Bun, Ty
 Browse applications across several Argo CD instances from the keyboard, with explicit context,
 production and read-only indicators.
 
-> **Status:** feature-complete against the plan. The release pipeline is in place and waiting for its
-> first tag, so there are no published binaries yet — run from source for now. See
-> [docs/RELEASING.md](docs/RELEASING.md).
+> **Status:** feature-complete against the plan. Releases attach one `.tar.gz` per platform, each
+> containing a single `argolume` executable. v0.1.0 predates that and attaches bare binaries that
+> install under the wrong command name, so the `mise` install below needs a release newer than
+> v0.1.0; until then, run from source. See [docs/RELEASING.md](docs/RELEASING.md).
 
 ![Application list](docs/images/applications.svg)
 
@@ -59,7 +60,29 @@ All generated from `bun run demo` with `scripts/screenshots.ts` — see that scr
 **ApplicationSets**
 ![ApplicationSets](docs/images/applicationsets.svg)
 
-## Requirements
+## Install
+
+With [mise](https://mise.jdx.dev/) — it picks the archive for your OS and architecture, verifies its
+checksum and installs the command as `argolume`:
+
+```bash
+mise use -g github:fabiiw05/ArgoLume        # append @<version> to pin one
+argolume --version
+```
+
+Or download the archive for your platform from the
+[releases](https://github.com/fabiiw05/ArgoLume/releases) page:
+
+```bash
+sha256sum -c argolume-<version>-<os>-<arch>.tar.gz.sha256
+tar -xzf argolume-<version>-<os>-<arch>.tar.gz
+./argolume --version
+```
+
+Each archive contains one standalone executable named `argolume`; nothing else is needed at runtime.
+To build it yourself instead, see [Quick start](#quick-start) below.
+
+## Requirements (from source)
 
 - [Bun](https://bun.sh/) >= 1.3
 

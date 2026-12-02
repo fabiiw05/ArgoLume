@@ -30,8 +30,8 @@ class Argolume < Formula
   end
 
   def install
-    binary = Dir["argolume-*"].first
-    bin.install binary => "argolume"
+    # Each release archive holds a single executable already named "argolume".
+    bin.install "argolume"
   end
 
   test do

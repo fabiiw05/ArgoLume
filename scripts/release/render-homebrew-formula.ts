@@ -13,7 +13,7 @@ export interface ReleaseArtifact {
 }
 
 const SHA256_LINE = /^([0-9a-f]{64})\s+\*?(.+)$/
-const ARTIFACT_NAME = /^argolume-(.+)-(darwin|linux)-(arm64|amd64)$/
+const ARTIFACT_NAME = /^argolume-(.+)-(darwin|linux)-(arm64|amd64)\.tar\.gz$/
 const REQUIRED: Array<[Os, Arch]> = [
   ["darwin", "arm64"],
   ["darwin", "amd64"],
@@ -30,14 +30,14 @@ export function parseChecksumLine(line: string): { sha256: string; filename: str
   return { sha256, filename }
 }
 
-/** Derives `{ os, arch }` from an `argolume-<version>-<os>-<arch>` artifact filename. */
+/** Derives `{ os, arch }` from an `argolume-<version>-<os>-<arch>.tar.gz` artifact filename. */
 export function parseArtifactFilename(filename: string): { version: string; os: Os; arch: Arch } {
   const match = ARTIFACT_NAME.exec(filename)
   const version = match?.[1]
   const os = match?.[2]
   const arch = match?.[3]
   if (!version || !os || !arch)
-    throw new Error(`filename does not match "argolume-<version>-<os>-<arch>": ${filename}`)
+    throw new Error(`filename does not match "argolume-<version>-<os>-<arch>.tar.gz": ${filename}`)
   return { version, os: os as Os, arch: arch as Arch }
 }
 

@@ -19,23 +19,23 @@ const TEMPLATE = readFileSync(
 )
 
 const FIXTURE_ARTIFACTS: ReleaseArtifact[] = [
-  { os: "darwin", arch: "arm64", filename: "argolume-1.2.3-darwin-arm64", sha256: "a".repeat(64) },
-  { os: "darwin", arch: "amd64", filename: "argolume-1.2.3-darwin-amd64", sha256: "b".repeat(64) },
-  { os: "linux", arch: "arm64", filename: "argolume-1.2.3-linux-arm64", sha256: "c".repeat(64) },
-  { os: "linux", arch: "amd64", filename: "argolume-1.2.3-linux-amd64", sha256: "d".repeat(64) },
+  { os: "darwin", arch: "arm64", filename: "argolume-1.2.3-darwin-arm64.tar.gz", sha256: "a".repeat(64) },
+  { os: "darwin", arch: "amd64", filename: "argolume-1.2.3-darwin-amd64.tar.gz", sha256: "b".repeat(64) },
+  { os: "linux", arch: "arm64", filename: "argolume-1.2.3-linux-arm64.tar.gz", sha256: "c".repeat(64) },
+  { os: "linux", arch: "amd64", filename: "argolume-1.2.3-linux-amd64.tar.gz", sha256: "d".repeat(64) },
 ]
 
 describe("parseChecksumLine", () => {
   test("parses a sha256sum-style line", () => {
-    expect(parseChecksumLine(`${"a".repeat(64)}  argolume-1.2.3-linux-amd64\n`)).toEqual({
+    expect(parseChecksumLine(`${"a".repeat(64)}  argolume-1.2.3-linux-amd64.tar.gz\n`)).toEqual({
       sha256: "a".repeat(64),
-      filename: "argolume-1.2.3-linux-amd64",
+      filename: "argolume-1.2.3-linux-amd64.tar.gz",
     })
   })
   test("parses a BSD shasum-style line with a leading *", () => {
-    expect(parseChecksumLine(`${"a".repeat(64)} *argolume-1.2.3-linux-amd64`)).toEqual({
+    expect(parseChecksumLine(`${"a".repeat(64)} *argolume-1.2.3-linux-amd64.tar.gz`)).toEqual({
       sha256: "a".repeat(64),
-      filename: "argolume-1.2.3-linux-amd64",
+      filename: "argolume-1.2.3-linux-amd64.tar.gz",
     })
   })
   test("rejects a malformed line", () => {
@@ -45,7 +45,7 @@ describe("parseChecksumLine", () => {
 
 describe("parseArtifactFilename", () => {
   test("extracts version, os and arch", () => {
-    expect(parseArtifactFilename("argolume-1.2.3-darwin-arm64")).toEqual({
+    expect(parseArtifactFilename("argolume-1.2.3-darwin-arm64.tar.gz")).toEqual({
       version: "1.2.3",
       os: "darwin",
       arch: "arm64",
@@ -53,6 +53,10 @@ describe("parseArtifactFilename", () => {
   })
   test("rejects an unrecognized shape", () => {
     expect(() => parseArtifactFilename("argolume-1.2.3")).toThrow(/does not match/)
+  })
+  // Releases attach archives; a bare binary is the shape that broke `mise use`.
+  test("rejects a bare binary name without the archive extension", () => {
+    expect(() => parseArtifactFilename("argolume-1.2.3-darwin-arm64")).toThrow(/does not match/)
   })
 })
 
@@ -63,8 +67,8 @@ describe("collectArtifacts", () => {
   })
   test("rejects mismatched versions across files", () => {
     const files = [
-      `${"a".repeat(64)}  argolume-1.2.3-darwin-arm64`,
-      `${"b".repeat(64)}  argolume-9.9.9-linux-amd64`,
+      `${"a".repeat(64)}  argolume-1.2.3-darwin-arm64.tar.gz`,
+      `${"b".repeat(64)}  argolume-9.9.9-linux-amd64.tar.gz`,
     ]
     expect(() => collectArtifacts(files)).toThrow(/mixed versions/)
   })
@@ -75,8 +79,10 @@ describe("renderHomebrewFormula", () => {
     const formula = renderHomebrewFormula(TEMPLATE, "1.2.3", FIXTURE_ARTIFACTS)
     expect(formula).toContain('version "1.2.3"')
     expect(formula).toContain(
-      "https://github.com/fabiiw05/ArgoLume/releases/download/v1.2.3/argolume-1.2.3-darwin-arm64",
+      "https://github.com/fabiiw05/ArgoLume/releases/download/v1.2.3/argolume-1.2.3-darwin-arm64.tar.gz",
     )
+    // The archive already holds an executable called "argolume"; no rename.
+    expect(formula).toContain('bin.install "argolume"')
     expect(formula).toContain(`sha256 "${"a".repeat(64)}"`)
     expect(formula).toContain(`sha256 "${"b".repeat(64)}"`)
     expect(formula).toContain(`sha256 "${"c".repeat(64)}"`)
