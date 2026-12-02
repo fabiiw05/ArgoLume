@@ -5,9 +5,9 @@ Browse applications across several Argo CD instances from the keyboard, with exp
 production and read-only indicators.
 
 > **Status:** feature-complete against the plan. Releases attach one `.tar.gz` per platform, each
-> containing a single `argolume` executable. v0.1.0 predates that and attaches bare binaries that
-> install under the wrong command name, so the `mise` install below needs a release newer than
-> v0.1.0; until then, run from source. See [docs/RELEASING.md](docs/RELEASING.md).
+> containing a single `argolume` executable. Install v0.1.1 or newer; v0.1.0 predates that and
+> attaches bare binaries that install under the wrong command name. See
+> [docs/RELEASING.md](docs/RELEASING.md).
 
 ![Application list](docs/images/applications.svg)
 
