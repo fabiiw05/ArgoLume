@@ -88,7 +88,7 @@ No alternative technology was needed. No extra dependencies beyond the recommend
 | Task                                                                              | Main files                                                            |
 | --------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | Main layout (header, dashboard strip, panels, footer)                             | `src/app.tsx`, `src/components/layout/*`                              |
-| Theme engine, 13 built-ins, custom YAML themes, live switching                    | `src/themes/*`, `src/screens/settings/theme-picker.tsx`               |
+| Theme engine, 16 built-ins, custom YAML themes, live switching                    | `src/themes/*`, `src/screens/settings/theme-picker.tsx`               |
 | Configuration loader (XDG, Zod validation, friendly errors, no plaintext secrets) | `src/config/*`                                                        |
 | Argo CD API client (timeouts, cancellation, TLS, error mapping, read-only)        | `src/api/*`                                                           |
 | Token authentication (env var per context)                                        | `src/auth/credentials.ts`                                             |

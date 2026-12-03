@@ -34,7 +34,7 @@ production and read-only indicators.
 - Polling with backoff on errors, and manual reload; polling never triggers a reconcile
 - Read-only contexts, and extra confirmation in contexts marked `production`
 - Open an application in the Argo CD Web UI
-- 13 built-in themes with live preview, plus custom YAML themes
+- 16 built-in themes (10 dark, 6 light) with live preview, plus custom YAML themes
 - Customizable keybindings
 - Demo mode with mock data
 
@@ -169,8 +169,8 @@ Full reference and filter syntax: [docs/KEYBINDINGS.md](docs/KEYBINDINGS.md).
 ## Themes
 
 `tokyo-night` (default), `catppuccin-mocha`, `catppuccin-latte`, `dracula`, `nord`, `gruvbox`,
-`one-dark`, `github-dark`, `github-light`, `kanagawa`, `rose-pine`, `solarized-dark`,
-`solarized-light`.
+`gruvbox-light`, `one-dark`, `github-dark`, `github-light`, `kanagawa`, `kanagawa-lotus`,
+`rose-pine`, `rose-pine-dawn`, `solarized-dark`, `solarized-light`.
 
 Custom themes go in `~/.config/argolume/themes/`; see
 [Custom themes](docs/CONFIGURATION.md#custom-themes).
