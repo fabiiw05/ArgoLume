@@ -15,12 +15,12 @@ Argo CD API servers over HTTPS (REST/JSON).
 
 ## Layers
 
-| Layer          | Directories                                                            | Responsibility                                                                                                                                        | May import                        |
-| -------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| Presentation   | `src/screens`, `src/components`, `src/themes`, `src/keybindings`       | Rendering, layout, key→action mapping                                                                                                                 | application, domain               |
-| Application    | `src/hooks`, `src/stores`, `src/commands`, `src/runtime`               | Data fetching (TanStack Query), UI state (Zustand), command guards, context lifecycle                                                                 | domain, infrastructure interfaces |
-| Infrastructure | `src/api`, `src/auth`, `src/config`, `src/mock`, `src/utils/logger.ts` | HTTP client, credentials, config files, demo backend, logging                                                                                         | domain                            |
-| Domain         | `src/domain`                                                           | Application and resource models, status enums, filtering, sorting, summaries, resource-tree building, unified-diff parsing, Secret masking (all pure) | nothing                           |
+| Layer          | Directories                                                            | Responsibility                                                                                                                                                     | May import                        |
+| -------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------- |
+| Presentation   | `src/screens`, `src/components`, `src/themes`, `src/keybindings`       | Rendering, layout, key→action mapping                                                                                                                              | application, domain               |
+| Application    | `src/hooks`, `src/stores`, `src/commands`, `src/runtime`               | Data fetching (TanStack Query), UI state (Zustand), command guards, context lifecycle                                                                              | domain, infrastructure interfaces |
+| Infrastructure | `src/api`, `src/auth`, `src/config`, `src/mock`, `src/utils/logger.ts` | HTTP client, credentials, config files, demo backend, logging                                                                                                      | domain                            |
+| Domain         | `src/domain`                                                           | Application and resource models, status enums, filtering, sorting, summaries, resource-tree building, line diffing, JSON→YAML manifests, Secret masking (all pure) | nothing                           |
 
 Rules:
 

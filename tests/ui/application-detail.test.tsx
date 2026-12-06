@@ -83,6 +83,28 @@ describe("detail tabs", () => {
     expect(app.frame()).not.toMatch(/\(\+\d+\)/)
   })
 
+  test("the diff tab shows the changed lines Argo CD reports, with Secret values masked", async () => {
+    const app = await start()
+    await openDetail(app)
+    await app.press("3")
+    await app.waitForText("Modified")
+
+    // A real change from the live/desired states, not from the removed `diff` field.
+    const frame = app.frame()
+    expect(frame).toContain("port: 8080")
+    expect(frame).toContain("port: 80")
+    expect(frame).toContain("No differences")
+
+    await app.press("G")
+    const bottom = await app.waitForText("password")
+    expect(bottom).toContain("••••••")
+    expect(bottom).toContain("Hook (not compared)")
+    expect(bottom).not.toContain("czNjcjN0LXZhbHVl")
+
+    await app.press("m")
+    await app.waitForText("czNjcjN0LXZhbHVl")
+  })
+
   test("Secret values are masked by default in the manifest viewer and m reveals them", async () => {
     const app = await start()
     await openDetail(app)

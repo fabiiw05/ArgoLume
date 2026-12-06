@@ -1,5 +1,6 @@
 import type { Segments } from "../../components/text/line.tsx"
 import { clipSegments } from "../../components/text/line.tsx"
+import { toManifestText } from "../../domain/manifest-text.ts"
 import type { ManagedResource } from "../../domain/resource.ts"
 import { maskManifestText } from "../../domain/secrets.ts"
 import type { IconSet } from "../../themes/icons.ts"
@@ -22,9 +23,12 @@ function resourceLabel(r: ManagedResource): string {
 }
 
 function manifestText(resource: ManagedResource, mode: ManifestMode): string {
-  return mode === "target"
-    ? (resource.targetState ?? resource.predictedLiveState ?? "")
-    : (resource.liveState ?? resource.normalizedLiveState ?? "")
+  const raw =
+    mode === "target"
+      ? (resource.targetState ?? resource.predictedLiveState ?? "")
+      : (resource.liveState ?? resource.normalizedLiveState ?? "")
+  // Argo CD sends these as JSON strings; YAML is what the user expects to read.
+  return toManifestText(raw)
 }
 
 /** Target or live manifest for a single resource. Secret data is masked by default. */

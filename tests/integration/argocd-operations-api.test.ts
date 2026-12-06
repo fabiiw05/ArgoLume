@@ -4,6 +4,8 @@ import type { ArgoApiError } from "../../src/api/errors.ts"
 import { EnvTokenProvider } from "../../src/auth/credentials.ts"
 import { configSchema } from "../../src/config/schema.ts"
 import { ContextRegistry } from "../../src/runtime/contexts.ts"
+import { computeResourceDiffs, diffLines } from "../../src/screens/application-detail/diff.ts"
+import { UNICODE_ICONS } from "../../src/themes/icons.ts"
 import { startMockArgoCd } from "./mock-argocd-server.ts"
 
 const DEV_TOKEN = "dev-ops-token-1234567890"
@@ -180,7 +182,7 @@ describe("resource tree, managed resources and events", () => {
     expect(forest[0]?.children[0]?.node.kind).toBe("ReplicaSet")
   })
 
-  test("managed resources map the diff items", async () => {
+  test("managed resources map the state items of a current Argo CD", async () => {
     const r = registry()
     const name = dev.apps[0]?.metadata.name ?? ""
     const resources = await r.dataSource("dev").getManagedResources({ name, namespace: "argocd" })
@@ -190,15 +192,30 @@ describe("resource tree, managed resources and events", () => {
         kind: "Secret",
         namespace: "ns",
         name: "secret",
-        liveState: undefined,
-        targetState: undefined,
-        normalizedLiveState: undefined,
-        predictedLiveState: undefined,
-        diff: "",
+        liveState: '{"kind":"Secret","data":{"password":"b2xk"}}',
+        targetState: '{"kind":"Secret","data":{"password":"bmV3"}}',
+        normalizedLiveState: '{"kind":"Secret","data":{"password":"b2xk"}}',
+        predictedLiveState: '{"kind":"Secret","data":{"password":"bmV3"}}',
+        // Removed from the API in v1.6, so the server sends none.
+        diff: undefined,
         hook: false,
-        modified: false,
+        modified: true,
       },
     ])
+  })
+
+  test("a managed resource without the removed diff field still produces a diff", async () => {
+    const r = registry()
+    const name = dev.apps[0]?.metadata.name ?? ""
+    const resources = await r.dataSource("dev").getManagedResources({ name, namespace: "argocd" })
+    const diffs = computeResourceDiffs(resources)
+    expect(diffs[0]?.state).toBe("changed")
+    const rendered = diffLines(diffs, UNICODE_ICONS)
+      .map((line) => line.map((s) => s.text).join(""))
+      .join("\n")
+    expect(rendered).toContain("Modified")
+    expect(rendered).not.toContain("b2xk")
+    expect(rendered).not.toContain("bmV3")
   })
 
   test("events are listed in order", async () => {

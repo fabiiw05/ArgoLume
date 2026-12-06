@@ -130,6 +130,17 @@ Decisions worth remembering:
   that unmounts on confirm loses its mutation callbacks.
 - Diff/manifest rendering goes through `Line` + `Segments` (display-width aware, control chars stripped)
   rather than OpenTUI `<diff>`/`<code>`, which take whole strings and would bypass that.
+- **Corrected after release (FAB-49):** `ResourceDiff.diff` was removed from `/managed-resources` in
+  Argo CD v1.6, so the first implementation showed "No differences" for every resource on a real
+  instance — only the demo data, which filled the field in, looked right. The Diff tab now compares
+  `normalizedLiveState` against `predictedLiveState` itself (`src/domain/text-diff.ts`, Myers), the
+  same pair the Argo CD Web UI diffs, with `diff` kept only as a fallback for pre-1.6 servers and an
+  explicit "Diff unavailable" state when the API returns nothing to compare. Those four state fields
+  are **JSON** strings, so both tabs render them as YAML (`src/domain/manifest-text.ts`); the Manifest
+  tab had been printing raw JSON. Secrets are masked per line by position
+  (`sensitiveManifestLines`) rather than by masking before diffing, so a changed Secret still shows as
+  changed without revealing either value. Diffing is memoised per API response: it is per-response
+  work, not per-keypress work.
 
 Out of scope for Phase 2 by design: multi-selection and bulk operations, command palette, rollback,
 selective sync, auto-sync toggle, watch API.

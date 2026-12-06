@@ -29,6 +29,14 @@ export function fit(text: string, width: number, align: "left" | "right" = "left
   return align === "left" ? t + pad : pad + t
 }
 
+/** Splits text into lines, dropping the empty element a trailing newline produces. */
+export function splitLines(text: string): string[] {
+  if (!text) return []
+  const lines = text.split(/\r\n|\n/)
+  if (lines[lines.length - 1] === "") lines.pop()
+  return lines
+}
+
 /** Removes control characters that could corrupt the terminal. */
 export function sanitize(text: string): string {
   // biome-ignore lint/suspicious/noControlCharactersInRegex: intentionally stripping control chars

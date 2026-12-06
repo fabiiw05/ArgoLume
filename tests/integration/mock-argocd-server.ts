@@ -181,8 +181,20 @@ export function startMockArgoCd(options: MockServerOptions) {
       }
       const managedMatch = /^\/api\/v1\/applications\/([^/]+)\/managed-resources$/.exec(url.pathname)
       if (managedMatch && req.method === "GET") {
+        // Shape of a current Argo CD: JSON states, no (removed) `diff` field.
         return Response.json({
-          items: [{ kind: "Secret", namespace: "ns", name: "secret", diff: "", modified: false }],
+          items: [
+            {
+              kind: "Secret",
+              namespace: "ns",
+              name: "secret",
+              liveState: '{"kind":"Secret","data":{"password":"b2xk"}}',
+              targetState: '{"kind":"Secret","data":{"password":"bmV3"}}',
+              normalizedLiveState: '{"kind":"Secret","data":{"password":"b2xk"}}',
+              predictedLiveState: '{"kind":"Secret","data":{"password":"bmV3"}}',
+              modified: true,
+            },
+          ],
         })
       }
       const eventsMatch = /^\/api\/v1\/applications\/([^/]+)\/events$/.exec(url.pathname)

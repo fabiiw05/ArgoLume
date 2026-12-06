@@ -25,7 +25,7 @@ import {
 import { useActions, useActiveContext, useServices, useTheme } from "../../hooks/services.tsx"
 import { useKeyScope } from "../../hooks/use-keymap.tsx"
 import { useLogStream } from "../../hooks/use-log-stream.ts"
-import { diffLines, diffSummary } from "./diff.ts"
+import { computeResourceDiffs, diffLines, diffSummary } from "./diff.ts"
 import { eventsLines } from "./events.ts"
 import { historyLines } from "./history.ts"
 import { logLines, logWindow } from "./logs.ts"
@@ -126,6 +126,28 @@ export function ApplicationDetailScreen({
   const innerWidth = width - 2
   const viewport = Math.max(1, layout.bodyHeight - 3)
 
+  // Diffing and YAML conversion are per-response work; redoing them on every
+  // keypress would make scrolling a large application crawl.
+  const resourceDiffs = useMemo(
+    () => (managedResources.data ? computeResourceDiffs(managedResources.data) : undefined),
+    [managedResources.data],
+  )
+  const diffTabLines = useMemo(
+    () => (resourceDiffs ? diffLines(resourceDiffs, icons, { maskSecrets, width: innerWidth }) : []),
+    [resourceDiffs, icons, maskSecrets, innerWidth],
+  )
+  const manifestTabLines = useMemo(() => {
+    const resources = managedResources.data
+    if (!resources) return []
+    if (resources.length === 0) return [[{ text: "No managed resources", fg: "muted" }]] as Segments[]
+    const out: Segments[] = []
+    resources.forEach((r, i) => {
+      if (i > 0) out.push([{ text: "" }])
+      out.push(...manifestLines(r, icons, { mode: manifestMode, maskSecrets, width: innerWidth }))
+    })
+    return out
+  }, [managedResources.data, icons, manifestMode, maskSecrets, innerWidth])
+
   const banner: Segments | undefined = (() => {
     if (activeTab === "resources")
       return resourceTreeData && resourceTree.error ? staleLine(resourceTree.error) : undefined
@@ -204,24 +226,13 @@ export function ApplicationDetailScreen({
       else loadingLabel = "resource tree"
       break
     case "diff":
-      if (managedResources.data)
-        lines = diffLines(managedResources.data, icons, { maskSecrets, width: innerWidth })
+      if (managedResources.data) lines = diffTabLines
       else if (managedResources.error) errorNoData = managedResources.error
       else loadingLabel = "managed resources"
       break
     case "manifest":
-      if (managedResources.data) {
-        if (managedResources.data.length === 0) {
-          lines = [[{ text: "No managed resources", fg: "muted" }]]
-        } else {
-          const out: Segments[] = []
-          managedResources.data.forEach((r, i) => {
-            if (i > 0) out.push([{ text: "" }])
-            out.push(...manifestLines(r, icons, { mode: manifestMode, maskSecrets, width: innerWidth }))
-          })
-          lines = out
-        }
-      } else if (managedResources.error) errorNoData = managedResources.error
+      if (managedResources.data) lines = manifestTabLines
+      else if (managedResources.error) errorNoData = managedResources.error
       else loadingLabel = "managed resources"
       break
     case "logs":
@@ -367,7 +378,7 @@ export function ApplicationDetailScreen({
     },
   })
 
-  const diffChangedCount = managedResources.data ? diffSummary(managedResources.data).changedResources : 0
+  const diffChangedCount = resourceDiffs ? diffSummary(resourceDiffs).changedResources : 0
   const logsState = logStream.error ? "error" : logStream.streaming ? "following" : "stopped"
   const tabBarSegments = detailTabBarSegments(activeTab, {
     width: innerWidth,
