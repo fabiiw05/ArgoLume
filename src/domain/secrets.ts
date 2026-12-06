@@ -5,17 +5,24 @@
 
 export const SECRET_MASK = "••••••"
 
+const KEY_VALUE = /^(\s*)([\w./-]+):(\s*)(.+)$/
+
 export function isSecretKind(kind: string | undefined): boolean {
   return (kind ?? "").toLowerCase() === "secret"
+}
+
+/** Replaces the value half of a `key: value` line. Lines without one are returned unchanged. */
+export function maskKeyValue(text: string): string {
+  const match = text.match(KEY_VALUE)
+  if (!match) return text
+  const [, indent, key, sep] = match
+  return `${indent}${key}:${sep}${SECRET_MASK}`
 }
 
 /** Masks the value half of a `key: value` diff line, only when its resource is a Secret. */
 export function maskSecretDiffLine(text: string, kind: string | undefined): string {
   if (!isSecretKind(kind)) return text
-  const match = text.match(/^(\s*)([\w./-]+):(\s*)(.+)$/)
-  if (!match) return text
-  const [, indent, key, sep] = match
-  return `${indent}${key}:${sep}${SECRET_MASK}`
+  return maskKeyValue(text)
 }
 
 /** Masks values under `data:`/`stringData:` in a Secret's YAML or JSON manifest text. */
@@ -24,26 +31,42 @@ export function maskManifestText(text: string, kind: string | undefined): string
   return text.trimStart().startsWith("{") ? maskJsonManifest(text) : maskYamlManifest(text)
 }
 
-function maskYamlManifest(text: string): string {
-  const eol = text.includes("\r\n") ? "\r\n" : "\n"
+/**
+ * Per-line flags marking the Secret values in a YAML manifest. The Diff tab
+ * masks lines by position instead of masking the manifests before comparing
+ * them: a changed Secret must still show up as a change, just without its
+ * values.
+ */
+export function sensitiveManifestLines(text: string, kind: string | undefined): boolean[] {
   const lines = text.split(/\r\n|\n/)
+  if (!isSecretKind(kind) || !text) return lines.map(() => false)
+  return maskedSecretValues(lines).map((masked) => masked !== undefined)
+}
+
+/** Masked replacement per line, or `undefined` for lines that hold no Secret value. */
+function maskedSecretValues(lines: readonly string[]): (string | undefined)[] {
   let sectionIndent = -1
-  const out = lines.map((line) => {
+  return lines.map((line) => {
     const section = line.match(/^(\s*)(data|stringData):\s*$/)
     if (section) {
       sectionIndent = (section[1] ?? "").length
-      return line
+      return undefined
     }
-    if (sectionIndent < 0 || line.trim() === "") return line
+    if (sectionIndent < 0 || line.trim() === "") return undefined
     const indent = (line.match(/^(\s*)/)?.[1] ?? "").length
     if (indent <= sectionIndent) {
       sectionIndent = -1
-      return line
+      return undefined
     }
-    const kv = line.match(/^(\s*)([\w./-]+):(\s*)(.+)$/)
-    return kv ? `${kv[1]}${kv[2]}:${kv[3]}${SECRET_MASK}` : line
+    return KEY_VALUE.test(line) ? maskKeyValue(line) : undefined
   })
-  return out.join(eol)
+}
+
+function maskYamlManifest(text: string): string {
+  const eol = text.includes("\r\n") ? "\r\n" : "\n"
+  const lines = text.split(/\r\n|\n/)
+  const masked = maskedSecretValues(lines)
+  return lines.map((line, i) => masked[i] ?? line).join(eol)
 }
 
 function maskJsonManifest(text: string): string {

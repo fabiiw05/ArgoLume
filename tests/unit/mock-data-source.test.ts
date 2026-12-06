@@ -183,13 +183,17 @@ describe("MockArgoDataSource per-resource sync status", () => {
 })
 
 describe("MockArgoDataSource.getManagedResources", () => {
-  test("includes a Secret and a resource with no diff", async () => {
+  test("includes a Secret, an unchanged resource and a hook, in the modern API shape", async () => {
     const ds = source()
     const apps = await ds.listApplications()
     const ref = { name: apps[0]?.name ?? "", namespace: apps[0]?.namespace }
     const resources = await ds.getManagedResources(ref)
     expect(resources.some((r) => r.kind === "Secret")).toBe(true)
-    expect(resources.some((r) => r.diff === "")).toBe(true)
+    expect(resources.some((r) => r.hook)).toBe(true)
+    expect(resources.some((r) => r.normalizedLiveState === r.predictedLiveState && !r.hook)).toBe(true)
+    // Argo CD removed the `diff` field in v1.6; the states are JSON.
+    expect(resources.every((r) => r.diff === undefined)).toBe(true)
+    expect(resources.every((r) => (r.targetState ?? "{}").startsWith("{"))).toBe(true)
   })
 })
 

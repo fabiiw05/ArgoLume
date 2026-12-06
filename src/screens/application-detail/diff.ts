@@ -1,8 +1,10 @@
 import type { Segments } from "../../components/text/line.tsx"
 import { clipSegments } from "../../components/text/line.tsx"
-import { type DiffLine, type DiffLineKind, parseUnifiedDiff } from "../../domain/diff.ts"
+import { type DiffLineKind, parseUnifiedDiff } from "../../domain/diff.ts"
+import { toManifestText } from "../../domain/manifest-text.ts"
 import type { ManagedResource } from "../../domain/resource.ts"
-import { maskSecretDiffLine } from "../../domain/secrets.ts"
+import { isSecretKind, maskKeyValue, sensitiveManifestLines } from "../../domain/secrets.ts"
+import { unifiedDiff } from "../../domain/text-diff.ts"
 import type { IconSet } from "../../themes/icons.ts"
 
 export interface DiffOptions {
@@ -18,36 +20,122 @@ export interface DiffSummary {
   removed: number
 }
 
+/**
+ * - `changed` / `unchanged`: compared successfully.
+ * - `hook`: a sync hook, which has no live counterpart to compare (the Argo CD
+ *   Web UI leaves hooks out of the diff too).
+ * - `unavailable`: the API returned no state to compare, which must not be
+ *   reported as "no differences".
+ */
+export type ResourceDiffState = "changed" | "unchanged" | "hook" | "unavailable"
+
+export interface ResourceDiffLine {
+  kind: DiffLineKind
+  text: string
+  /** Holds a Secret value, so it is masked unless the user reveals it. */
+  sensitive: boolean
+}
+
+export interface ResourceDiff {
+  label: string
+  state: ResourceDiffState
+  lines: ResourceDiffLine[]
+  added: number
+  removed: number
+}
+
 function resourceLabel(r: ManagedResource): string {
   const group = r.group ? `${r.group}/` : ""
   const ns = r.namespace ? `${r.namespace}/` : ""
   return `${group}${r.kind ?? "Unknown"}  ${ns}${r.name ?? "-"}`
 }
 
-/** Counts of changed resources and added/removed lines across every resource's parsed diff. */
-export function diffSummary(resources: readonly ManagedResource[]): DiffSummary {
+/**
+ * Diffs every managed resource. Expensive compared with rendering, so callers
+ * compute this once per API response and feed the result to both
+ * `diffSummary` and `diffLines`.
+ *
+ * Argo CD dropped the pre-computed `diff` field in v1.6, so the live/desired
+ * pair (`normalizedLiveState` vs `predictedLiveState`) is the primary source;
+ * `diff` is only a fallback for servers old enough to still send it.
+ */
+export function computeResourceDiffs(resources: readonly ManagedResource[]): ResourceDiff[] {
+  return resources.map((r) => {
+    const label = resourceLabel(r)
+    if (r.hook) return { label, state: "hook", lines: [], added: 0, removed: 0 }
+
+    const live = toManifestText(r.normalizedLiveState)
+    const desired = toManifestText(r.predictedLiveState)
+    if (live || desired) return fromStates(label, r.kind, live, desired)
+
+    if (r.diff) return fromLegacyDiff(label, r.kind, r.diff)
+
+    // Last resort: the un-normalised pair, which at least shows the change.
+    const rawLive = toManifestText(r.liveState)
+    const rawTarget = toManifestText(r.targetState)
+    if (rawLive || rawTarget) return fromStates(label, r.kind, rawLive, rawTarget)
+
+    return { label, state: "unavailable", lines: [], added: 0, removed: 0 }
+  })
+}
+
+function fromStates(label: string, kind: string | undefined, live: string, desired: string): ResourceDiff {
+  const liveSensitive = sensitiveManifestLines(live, kind)
+  const desiredSensitive = sensitiveManifestLines(desired, kind)
+  let added = 0
+  let removed = 0
+  const lines: ResourceDiffLine[] = unifiedDiff(live, desired).map((line) => {
+    if (line.kind === "added") added++
+    else if (line.kind === "removed") removed++
+    const sensitive =
+      line.kind === "added"
+        ? (desiredSensitive[line.newIndex ?? -1] ?? false)
+        : (liveSensitive[line.oldIndex ?? -1] ?? false)
+    return { kind: line.kind, text: line.text, sensitive }
+  })
+  return { label, state: lines.length > 0 ? "changed" : "unchanged", lines, added, removed }
+}
+
+function fromLegacyDiff(label: string, kind: string | undefined, diff: string): ResourceDiff {
+  const secret = isSecretKind(kind)
+  let added = 0
+  let removed = 0
+  const lines: ResourceDiffLine[] = parseUnifiedDiff(diff).map((line) => {
+    if (line.kind === "added") added++
+    else if (line.kind === "removed") removed++
+    // The fragment carries no manifest structure, so every value line of a
+    // Secret is treated as sensitive.
+    const sensitive = secret && line.kind !== "header" && line.kind !== "hunk"
+    return { kind: line.kind, text: line.text, sensitive }
+  })
+  const changed = added > 0 || removed > 0
+  return { label, state: changed ? "changed" : "unchanged", lines: changed ? lines : [], added, removed }
+}
+
+/** Counts of changed resources and added/removed lines across every resource. */
+export function diffSummary(diffs: readonly ResourceDiff[]): DiffSummary {
   let changedResources = 0
   let added = 0
   let removed = 0
-  for (const r of resources) {
-    let changed = false
-    for (const line of parseUnifiedDiff(r.diff ?? "")) {
-      if (line.kind === "added") {
-        added++
-        changed = true
-      } else if (line.kind === "removed") {
-        removed++
-        changed = true
-      }
-    }
-    if (changed) changedResources++
+  for (const d of diffs) {
+    if (d.state === "changed") changedResources++
+    added += d.added
+    removed += d.removed
   }
-  return { totalResources: resources.length, changedResources, added, removed }
+  return { totalResources: diffs.length, changedResources, added, removed }
 }
 
-function maskedLineText(line: DiffLine, kind: string | undefined): string {
-  if (line.kind === "hunk" || line.kind === "header") return line.text
-  return maskSecretDiffLine(line.text, kind)
+function stateSegment(state: ResourceDiffState): Segments[number] {
+  switch (state) {
+    case "changed":
+      return { text: "  Modified", fg: "warning" }
+    case "hook":
+      return { text: "  Hook (not compared)", fg: "muted" }
+    case "unavailable":
+      return { text: "  Diff unavailable", fg: "warning" }
+    default:
+      return { text: "  No differences", fg: "muted" }
+  }
 }
 
 function diffLineSegments(kind: DiffLineKind, text: string): Segments {
@@ -65,31 +153,28 @@ function diffLineSegments(kind: DiffLineKind, text: string): Segments {
   }
 }
 
-/** Per-resource diff viewer over `ManagedResource[]`. Secret data is masked by default. */
+/** Per-resource diff viewer. Secret data is masked by default. */
 export function diffLines(
-  resources: readonly ManagedResource[],
+  diffs: readonly ResourceDiff[],
   icons: IconSet,
   options: DiffOptions = {},
 ): Segments[] {
-  if (resources.length === 0) return [[{ text: "No managed resources", fg: "muted" }]]
+  if (diffs.length === 0) return [[{ text: "No managed resources", fg: "muted" }]]
   const mask = options.maskSecrets ?? true
   const clip = (segments: Segments) =>
     options.width === undefined ? segments : clipSegments(segments, options.width)
   const lines: Segments[] = []
-  resources.forEach((r, i) => {
+  diffs.forEach((d, i) => {
     if (i > 0) lines.push([{ text: "" }])
-    const parsed = parseUnifiedDiff(r.diff ?? "")
-    const changed = parsed.some((l) => l.kind === "added" || l.kind === "removed")
     lines.push(
       clip([
         { text: `${icons.bullet} `, fg: "muted" },
-        { text: resourceLabel(r), fg: "primary", bold: true },
-        changed ? { text: "  Modified", fg: "warning" } : { text: "  No differences", fg: "muted" },
+        { text: d.label, fg: "primary", bold: true },
+        stateSegment(d.state),
       ]),
     )
-    if (!changed) return
-    for (const line of parsed) {
-      const text = mask ? maskedLineText(line, r.kind) : line.text
+    for (const line of d.lines) {
+      const text = mask && line.sensitive ? maskKeyValue(line.text) : line.text
       lines.push(clip(diffLineSegments(line.kind, text)))
     }
   })

@@ -376,22 +376,59 @@ export function generateResourceTree(
 }
 
 /**
- * A Deployment with no diff, a Service and a ConfigMap with plausible YAML
- * diffs, and a Secret (for the UI to mask) — fixed content, no randomness.
+ * Managed resources in the shape a current Argo CD returns them: every state
+ * is a JSON string and the `diff` field is gone (removed from the API in
+ * v1.6). Fixed content, no randomness.
+ *
+ * Covers each case the Diff tab has to handle: an unchanged Deployment, a
+ * changed Service and ConfigMap, a Secret whose value changed (masked but
+ * still visibly changed) and a sync hook, which is never compared.
  */
 export function generateManagedResources(appName: string, namespace: string): ApiResourceDiff[] {
-  const deployManifest = `apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: ${appName}\n  namespace: ${namespace}\nspec:\n  replicas: 3\n`
+  const meta = (name: string) => ({ name, namespace })
+  const deployment = {
+    apiVersion: "apps/v1",
+    kind: "Deployment",
+    metadata: meta(appName),
+    spec: { replicas: 3, template: { spec: { containers: [{ name: appName, image: `${appName}:1.4.2` }] } } },
+  }
+  const service = (port: number) => ({
+    apiVersion: "v1",
+    kind: "Service",
+    metadata: meta(appName),
+    spec: { ports: [{ name: "http", port, protocol: "TCP" }], type: "ClusterIP" },
+  })
+  const configMap = (logLevel: string) => ({
+    apiVersion: "v1",
+    kind: "ConfigMap",
+    metadata: meta(`${appName}-config`),
+    data: { LOG_LEVEL: logLevel, TIMEOUT: "30s" },
+  })
+  const secret = (password: string) => ({
+    apiVersion: "v1",
+    kind: "Secret",
+    metadata: meta(`${appName}-secret`),
+    type: "Opaque",
+    data: { password: btoa(password) },
+  })
+  const hookJob = {
+    apiVersion: "batch/v1",
+    kind: "Job",
+    metadata: meta(`${appName}-migrate`),
+    spec: { template: { spec: { containers: [{ name: "migrate", image: `${appName}:1.4.2` }] } } },
+  }
+  const json = (value: unknown) => JSON.stringify(value)
+
   return [
     {
       group: "apps",
       kind: "Deployment",
       namespace,
       name: appName,
-      targetState: deployManifest,
-      liveState: deployManifest,
-      normalizedLiveState: deployManifest,
-      predictedLiveState: deployManifest,
-      diff: "",
+      targetState: json(deployment),
+      liveState: json(deployment),
+      normalizedLiveState: json(deployment),
+      predictedLiveState: json(deployment),
       modified: false,
       hook: false,
     },
@@ -399,11 +436,10 @@ export function generateManagedResources(appName: string, namespace: string): Ap
       kind: "Service",
       namespace,
       name: appName,
-      targetState: `apiVersion: v1\nkind: Service\nmetadata:\n  name: ${appName}\nspec:\n  ports:\n  - port: 80\n`,
-      liveState: `apiVersion: v1\nkind: Service\nmetadata:\n  name: ${appName}\nspec:\n  ports:\n  - port: 8080\n`,
-      normalizedLiveState: `apiVersion: v1\nkind: Service\nmetadata:\n  name: ${appName}\nspec:\n  ports:\n  - port: 8080\n`,
-      predictedLiveState: `apiVersion: v1\nkind: Service\nmetadata:\n  name: ${appName}\nspec:\n  ports:\n  - port: 80\n`,
-      diff: "--- target\n+++ live\n-  - port: 80\n+  - port: 8080\n",
+      targetState: json(service(80)),
+      liveState: json(service(8080)),
+      normalizedLiveState: json(service(8080)),
+      predictedLiveState: json(service(80)),
       modified: true,
       hook: false,
     },
@@ -411,11 +447,10 @@ export function generateManagedResources(appName: string, namespace: string): Ap
       kind: "ConfigMap",
       namespace,
       name: `${appName}-config`,
-      targetState: `apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: ${appName}-config\ndata:\n  LOG_LEVEL: info\n`,
-      liveState: `apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: ${appName}-config\ndata:\n  LOG_LEVEL: debug\n`,
-      normalizedLiveState: `apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: ${appName}-config\ndata:\n  LOG_LEVEL: debug\n`,
-      predictedLiveState: `apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: ${appName}-config\ndata:\n  LOG_LEVEL: info\n`,
-      diff: "--- target\n+++ live\n-  LOG_LEVEL: info\n+  LOG_LEVEL: debug\n",
+      targetState: json(configMap("info")),
+      liveState: json(configMap("debug")),
+      normalizedLiveState: json(configMap("debug")),
+      predictedLiveState: json(configMap("info")),
       modified: true,
       hook: false,
     },
@@ -423,13 +458,24 @@ export function generateManagedResources(appName: string, namespace: string): Ap
       kind: "Secret",
       namespace,
       name: `${appName}-secret`,
-      targetState: `apiVersion: v1\nkind: Secret\nmetadata:\n  name: ${appName}-secret\ndata:\n  password: ${btoa("s3cr3t-value")}\n`,
-      liveState: `apiVersion: v1\nkind: Secret\nmetadata:\n  name: ${appName}-secret\ndata:\n  password: ${btoa("s3cr3t-value")}\n`,
-      normalizedLiveState: `apiVersion: v1\nkind: Secret\nmetadata:\n  name: ${appName}-secret\ndata:\n  password: ${btoa("s3cr3t-value")}\n`,
-      predictedLiveState: `apiVersion: v1\nkind: Secret\nmetadata:\n  name: ${appName}-secret\ndata:\n  password: ${btoa("s3cr3t-value")}\n`,
-      diff: "",
-      modified: false,
+      targetState: json(secret("n3w-value")),
+      liveState: json(secret("s3cr3t-value")),
+      normalizedLiveState: json(secret("s3cr3t-value")),
+      predictedLiveState: json(secret("n3w-value")),
+      modified: true,
       hook: false,
+    },
+    {
+      group: "batch",
+      kind: "Job",
+      namespace,
+      name: `${appName}-migrate`,
+      targetState: json(hookJob),
+      liveState: "",
+      normalizedLiveState: "",
+      predictedLiveState: "",
+      modified: false,
+      hook: true,
     },
   ]
 }

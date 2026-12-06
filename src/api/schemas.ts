@@ -202,6 +202,7 @@ export const resourceDiffSchema = z.looseObject({
   targetState: str,
   normalizedLiveState: str,
   predictedLiveState: str,
+  /** Removed from the API in Argo CD v1.6; still parsed as a fallback for older servers. */
   diff: str,
   hook: bool,
   modified: bool,
